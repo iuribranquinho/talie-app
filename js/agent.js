@@ -6,6 +6,7 @@
 import { KB } from './kb.js';
 import { lerMensagem, analisar, textoAnalise, PROGRAMAS_PADRAO } from './firing.js';
 import * as db from './db.js';
+import { lerPedido, precificar, explicar, custoFornoPorCm2, TIPOS } from './pricing.js';
 
 const fold = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const STOP = new Set('a o as os de da do das dos e em um uma uns umas que qual quais por para pra com sem no na nos nas ao aos se eu voce meu minha minhas meus isso esse essa este esta como quando onde porque por que qual e é ser foi tem ter ja mais muito pode posso devo fazer faz the'.split(' '));
@@ -172,8 +173,18 @@ export async function responder(texto, { usarIA = false } = {}) {
     for (const p of ps) por[p.etapa || 'Modelagem'] = (por[p.etapa || 'Modelagem'] || 0) + 1;
     return { texto: ps.length ? '**Peças por etapa:**\n' + Object.entries(por).map(([k, v]) => `• ${k}: ${v}`).join('\n') : 'Nenhuma peça cadastrada ainda.' };
   }
-  if (/preco|cobrar|custo da peca|quanto vend/.test(t)) {
-    return { texto: 'Para o preço, use a **Calculadora** (menu Mais): ela soma argila, esmalte, a parte da peça na fornada e as horas de trabalho, e aplica a sua margem.', acao: 'calculadora' };
+  if (/preco|precific|cobrar|custo d|quanto vend|quanto cust/.test(t)) {
+    const ped = lerPedido(texto);
+    if (!ped) return { texto: 'Me diga o tipo de peça e as medidas, por exemplo **"quanto cobrar numa caneca 8x9"** ou **"preço de um bowl 15x7, 1h20 de trabalho"** (diâmetro × altura em cm). Ou abra a tela completa.', acao: 'calculadora', acaoRotulo: 'abrir a precificação' };
+    const T = TIPOS[ped.tipo];
+    const usouPadrao = !ped.d; if (!ped.d) { ped.d = T.med.d; ped.h = T.med.h; } if (!ped.h) ped.h = T.med.h;
+    const cfg = { valorHora: 30, argilaKg: 18, margem: 55, areaPlaca: 1600, custoBiscoito: 60, custoEsmalte: 90, custosFixosMes: 300, pecasMes: 60, perdaPct: 10, embalagem: 5, taxaPct: 0, ...(await db.cfg('ateliê') || {}) };
+    const forno = custoFornoPorCm2(await db.listar('fornadas'), cfg);
+    const tempos = { ...T.t }; if (ped.minutosTotal) { const s = Object.values(tempos).reduce((a, b) => a + b, 0); for (const k in tempos) tempos[k] = Math.round(tempos[k] * ped.minutosTotal / s); }
+    const r = precificar({ ...ped, tempos, custoG: 0.15 }, cfg, forno);
+    const q = new URLSearchParams({ tipo: ped.tipo, d: ped.d, h: ped.h, ...(ped.minutosTotal ? { min: ped.minutosTotal } : {}) });
+    const aviso = (usouPadrao ? `\n\n_Sem medidas, usei um tamanho típico de ${T.nome.toLowerCase()} (${ped.d}×${ped.h} cm)._` : '') + (ped.minutosTotal ? '' : `\n_Tempo: usei a média de ${r.minutos} min para ${T.nome.toLowerCase()}; me diga o seu (ex.: "1h10") para afinar._`);
+    return { texto: explicar(r) + aviso + '\n_Esmalte a R$ 0,15/g; na tela completa dá para escolher o esmalte e ajustar cada etapa._', acao: 'calculadora?' + q, acaoRotulo: 'ajustar e salvar a peça' };
   }
   if (/^(oi|ola|bom dia|boa tarde|boa noite|ajuda|help)\b/.test(t) || t.trim() === '?') {
     return { texto: 'Oi! Eu sou a Brasa, do ateliê Taliê. Posso:\n• acompanhar a queima: mande a leitura do visor, ex. **"437 23:10"** ou **"descendo 568 06:28"**;\n• fazer contas: **"retração 10 8,7"**, **"absorção 52,1 50"**;\n• tirar dúvidas do Caderno de Queima: **"por que deu pinhole?"**, **"qual cone é 1240?"**;\n• ver o ateliê: **"estoque"**, **"encomendas"**, **"peças em produção"**.' };

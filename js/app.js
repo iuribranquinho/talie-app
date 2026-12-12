@@ -2,6 +2,7 @@ import * as db from './db.js';
 import * as brasa from './agent.js';
 import { analisar, textoAnalise, PROGRAMAS_PADRAO, curvaTeorica, hhmm } from './firing.js';
 import { CATALOGO } from './catalogo.js';
+import { TIPOS, ETAPAS_TEMPO, FONTES, precificar, explicar, custoFornoPorCm2 } from './pricing.js';
 
 // ---------- utilidades ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -17,7 +18,7 @@ const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|\s)_(.
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 2200); }
 
 export const ETAPAS = ['Modelagem', 'Secagem', 'Biscoito', 'Esmaltação', 'Queima de esmalte', 'Pronta', 'Vendida'];
-const CONFIG_PADRAO = { valorHora: 30, argilaKg: 18, margem: 55, tarifaKwh: 0.95, potenciaKw: 3.5, areaPlaca: 1600, custoBiscoito: 60, custoEsmalte: 90 };
+const CONFIG_PADRAO = { valorHora: 30, argilaKg: 18, margem: 55, tarifaKwh: 0.95, potenciaKw: 3.5, areaPlaca: 1600, custoBiscoito: 60, custoEsmalte: 90, custosFixosMes: 300, pecasMes: 60, perdaPct: 10, embalagem: 5, taxaPct: 0 };
 async function config() { return { ...CONFIG_PADRAO, ...(await db.cfg('ateliê') || {}) }; }
 
 // foto -> JPEG reduzido
@@ -113,7 +114,7 @@ const ESQ = {
 const rotas = {};
 const rota = (p, f) => rotas[p] = f;
 async function render() {
-  const h = location.hash.replace(/^#/, '') || '/';
+  const h = location.hash.replace(/^#/, '').split('?')[0] || '/';
   const [_, a = '', b = '', c = ''] = h.split('/');
   const app = $('#app'); $('#topo-acao').innerHTML = '';
   document.querySelector('.fab')?.remove(); document.querySelector('.compor')?.remove();
@@ -201,7 +202,7 @@ rota('', async app => {
     ${prox.length ? `<div class="secao">0 3 · Próximas entregas</div><div class="cartao"><ul class="lista">${prox.map(e => `<li><a href="#/editar/encomendas/${e.id}" class="linha"><span>${esc(e.titulo)}<br><span class="mudo">${esc(e.cliente || '')}</span></span><span class="tag ${e.prazo < hoje() ? 'alerta' : ''}">${dataBR(e.prazo)}</span></a></li>`).join('')}</ul></div>` : ''}
     ${baixos.length ? `<div class="secao">Estoque baixo</div><div class="regra">${baixos.map(esc).join(' · ')}</div>` : ''}
     <div class="secao">Atalhos</div>
-    <div class="btns" style="margin-top:0"><a class="btn" href="#/editar/pecas/novo">+ Peça</a><a class="btn sec" href="#/brasa">Mandar leitura do forno</a><a class="btn sec" href="#/calculadora">Calcular preço</a></div>`;
+    <div class="btns" style="margin-top:0"><a class="btn" href="#/editar/pecas/novo">+ Peça</a><a class="btn sec" href="#/brasa">Mandar leitura do forno</a><a class="btn sec" href="#/calculadora">Precificar peça</a></div>`;
 });
 
 // ---------- PEÇAS (kanban) ----------
@@ -252,20 +253,22 @@ function arrastar(app) {
 
 async function custoPeca(p, cf) {
   const esm = p.esmalteId ? await db.pegar('esmaltes', p.esmalteId) : null;
-  const fornadas = (await db.listar('fornadas')).filter(f => (f.pecas || []).some(x => x.id === p.id));
-  let forno = 0;
-  for (const f of fornadas) { const r = rateioFornada(f, await db.listar('pecas')); forno += r.find(x => x.id === p.id)?.valor || 0; }
-  const estimado = !fornadas.length;
-  if (estimado) forno = (n(cf.custoBiscoito) + n(cf.custoEsmalte)) * n(p.area || 150) / n(cf.areaPlaca || 1600);
-  const argila = n(p.argilaG) / 1000 * n(cf.argilaKg), esmalte = n(p.esmalteG) * n(esm?.custoG), mao = n(p.horas) * n(cf.valorHora);
-  return { argila, esmalte, forno, mao, total: argila + esmalte + forno + mao, estimado, esm, fornadas };
+  const todas = await db.listar('fornadas'); const pecas = await db.listar('pecas');
+  const fornadas = todas.filter(f => (f.pecas || []).some(x => x.id === p.id));
+  let fornoValor = null;
+  if (fornadas.length) { fornoValor = 0; for (const f of fornadas) fornoValor += rateioFornada(f, pecas).find(x => x.id === p.id)?.valor || 0; }
+  const fi = p.ficha || {}; const tipo = fi.tipo || 'outro'; const T = TIPOS[tipo];
+  const tempos = { ...(fi.tempos || T.t) };
+  if (p.horas && !fi.tempos) { const s = Object.values(tempos).reduce((a, b) => a + b, 0); for (const k in tempos) tempos[k] = tempos[k] * p.horas * 60 / s; }
+  const r = precificar({ ...fi, tipo, d: fi.d || T.med.d, h: fi.h || T.med.h, argilaG: p.argilaG || fi.argilaG, esmalteG: p.esmalteG || fi.esmalteG, pegada: p.area || '', custoG: n(esm?.custoG) || fi.custoG || 0.15, tempos, margem: fi.margem ?? cf.margem, taxaPct: fi.taxaPct ?? cf.taxaPct, fornoValor }, cf, custoFornoPorCm2(todas, cf));
+  return { r, esm, fornadas, estimado: !fornadas.length };
 }
 
 rota('peca', async (app, id) => {
   const p = await db.pegar('pecas', id); if (!p) { app.innerHTML = '<div class="vazio">Peça não encontrada.</div>'; return; }
   const cf = await config(); const c = await custoPeca(p, cf);
   const i = ETAPAS.indexOf(p.etapa || 'Modelagem');
-  const sugerido = c.total * (1 + n(cf.margem) / 100);
+  const r = c.r, P = r.partes;
   app.innerHTML = `${p.foto ? `<img class="foto-prev" src="${p.foto}" style="max-height:320px;margin:0 0 12px">` : ''}
     <div class="linha"><h1 style="margin:0">${esc(p.nome)}</h1><a class="btn sec peq" href="#/editar/pecas/${p.id}">Editar</a></div>
     <p class="mudo">${esc([p.tamanho && 'Tamanho ' + p.tamanho, p.massa, c.esm?.nome].filter(Boolean).join(' · '))}</p>
@@ -273,20 +276,22 @@ rota('peca', async (app, id) => {
       <div class="btns">${i > 0 ? `<button class="btn sec peq" data-mv="${i - 1}">‹ ${ETAPAS[i - 1]}</button>` : ''}${i < ETAPAS.length - 1 ? `<button class="btn peq" data-mv="${i + 1}">${ETAPAS[i + 1]} ›</button>` : ''}</div></div>
     <div class="secao">Custo da peça</div>
     <div class="cartao"><table class="tabela">
-      <tr><td>Argila (${num(p.argilaG, 0)} g)</td><td class="n">${reais(c.argila)}</td></tr>
-      <tr><td>Esmalte (${num(p.esmalteG, 0)} g)</td><td class="n">${reais(c.esmalte)}</td></tr>
-      <tr><td>Forno ${c.estimado ? '<span class="mudo">(estimado)</span>' : `<span class="mudo">(${c.fornadas.length} fornada${c.fornadas.length > 1 ? 's' : ''})</span>`}</td><td class="n">${reais(c.forno)}</td></tr>
-      <tr><td>Trabalho (${num(p.horas)} h)</td><td class="n">${reais(c.mao)}</td></tr>
-      <tr><th>Custo</th><th class="n">${reais(c.total)}</th></tr>
-      <tr><td>Preço sugerido (+${num(cf.margem, 0)}%)</td><td class="n"><b>${reais(sugerido)}</b></td></tr>
-      ${p.preco ? `<tr><td>Preço definido</td><td class="n">${reais(p.preco)} <span class="mudo">(margem ${num((p.preco / c.total - 1) * 100, 0)}%)</span></td></tr>` : ''}
-    </table></div>
+      <tr><td>Argila (${num(r.argilaG, 0)} g)</td><td class="n">${reais(P.argila)}</td></tr>
+      <tr><td>Esmalte (${num(r.esmalteG, 0)} g)</td><td class="n">${reais(P.esmalte)}</td></tr>
+      <tr><td>Queima ${c.estimado ? '<span class="mudo">(pela área na placa)</span>' : `<span class="mudo">(${c.fornadas.length} fornada${c.fornadas.length > 1 ? 's' : ''} real${c.fornadas.length > 1 ? 'is' : ''})</span>`}</td><td class="n">${reais(P.forno)}</td></tr>
+      <tr><td>Trabalho (${num(r.minutos, 0)} min)</td><td class="n">${reais(P.mao)}</td></tr>
+      <tr><td>Fixos, embalagem e perdas</td><td class="n">${reais(P.fixos + P.embalagem + P.perdas)}</td></tr>
+      <tr><th>Custo</th><th class="n">${reais(r.custo)}</th></tr>
+      <tr><td>Preço sugerido</td><td class="n"><b>${reais(r.recomendado)}</b></td></tr>
+      ${p.preco ? `<tr><td>Preço definido</td><td class="n">${reais(p.preco)} <span class="mudo">(lucro ${num((p.preco / r.custo - 1) * 100, 0)}%)</span></td></tr>` : ''}
+    </table>${p.ficha ? '' : '<p class="mudo" style="margin-bottom:0">Estimativa rápida. Precifique com a Ceres para usar as medidas e os tempos reais.</p>'}</div>
+    <a class="btn sec cheio" href="#/calculadora/${p.id}" style="margin-bottom:10px">${p.ficha ? 'Refazer a precificação' : 'Precificar com a Ceres'}</a>
     ${p.etapa === 'Pronta' ? `<button class="btn arg cheio" id="vender">Registrar venda${p.preco ? ' por ' + reais(p.preco) : ''}</button>` : ''}
     ${p.obs ? `<div class="secao">Observações</div><div class="cartao" style="white-space:pre-wrap">${esc(p.obs)}</div>` : ''}
     ${p.historico?.length ? `<div class="secao">Histórico</div><ul class="lista">${p.historico.slice().reverse().map(h => `<li class="linha"><span>${esc(h.etapa)}</span><span class="mudo">${new Date(h.data).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></li>`).join('')}</ul>` : ''}`;
   $$('[data-mv]', app).forEach(b => b.onclick = async () => { p.etapa = ETAPAS[+b.dataset.mv]; (p.historico ||= []).push({ etapa: p.etapa, data: new Date().toISOString() }); await db.salvar('pecas', p); toast('Etapa: ' + p.etapa); render(); });
   const v = $('#vender'); if (v) v.onclick = async () => {
-    const valor = n(prompt('Valor da venda (R$):', p.preco || num(sugerido, 2))); if (!valor) return;
+    const valor = n(prompt('Valor da venda (R$):', p.preco || num(r.recomendado, 2))); if (!valor) return;
     await db.salvar('lancamentos', { tipo: 'Entrada', data: hoje(), descricao: 'Venda: ' + p.nome, valor, categoria: 'Venda', pago: 'Pago', pecaId: p.id });
     p.etapa = 'Vendida'; p.preco = valor; (p.historico ||= []).push({ etapa: 'Vendida', data: new Date().toISOString() }); await db.salvar('pecas', p); toast('Venda registrada'); render();
   };
@@ -404,10 +409,10 @@ rota('brasa', async app => {
   if (!msgs.length) msgs.push({ de: 'ela', texto: (await brasa.responder('oi')).texto, criado: new Date().toISOString() });
   app.innerHTML = `<div class="linha" style="margin-bottom:8px"><h1 style="margin:0">Brasa</h1><button class="btn sec peq" id="ia">${brasa.iaPronta() ? 'IA local: ligada' : 'IA local'}</button></div>
     <div id="iapainel"></div>
-    <div class="chat" id="chat">${msgs.map(m => `<div class="msg ${m.de}">${md(m.texto)}<span class="hora">${new Date(m.criado).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`).join('')}</div>`;
+    <div class="chat" id="chat">${msgs.map(m => `<div class="msg ${m.de}">${m.foto ? `<img src="${m.foto}" style="max-width:180px;border-radius:10px;display:block">` : md(m.texto)}<span class="hora">${new Date(m.criado).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`).join('')}</div>`;
   const comp = document.createElement('div'); comp.className = 'compor';
-  comp.innerHTML = `<div class="chips">${['Começou 35 ' + new Date().toTimeString().slice(0, 5), 'Por que deu pinhole?', 'Qual cone é 1240?', 'Retração 10 8,7', 'Quais esmaltes não escorrem?', 'Estoque', 'Encomendas', 'Esmalte escorreu'].map(c => `<button class="chip">${esc(c)}</button>`).join('')}</div>
-    <form><input id="msg" placeholder="Leitura do forno ou pergunta…" autocomplete="off" enterkeyhint="send"><button class="btn arg">Enviar</button></form>`;
+  comp.innerHTML = `<div class="chips">${['Começou 35 ' + new Date().toTimeString().slice(0, 5), 'Por que deu pinhole?', 'Qual cone é 1240?', 'Retração 10 8,7', 'Quanto cobrar numa caneca 8x9?', 'Quais esmaltes não escorrem?', 'Estoque', 'Encomendas', 'Esmalte escorreu'].map(c => `<button class="chip">${esc(c)}</button>`).join('')}</div>
+    <form><label class="btn sec" style="border-radius:22px;padding:10px 12px" title="Foto">📷<input type="file" accept="image/*" id="fotochat" hidden></label><input id="msg" placeholder="Leitura do forno ou pergunta…" autocomplete="off" enterkeyhint="send"><button class="btn arg">Enviar</button></form>`;
   document.body.append(comp);
   const enviar = async texto => {
     if (!texto.trim()) return;
@@ -416,11 +421,18 @@ rota('brasa', async app => {
     await db.salvar('conversa', { de: 'eu', texto, criado: new Date().toISOString() });
     let r; try { r = await brasa.responder(texto, { usarIA }); } catch (e) { r = { texto: 'Algo deu errado: ' + e.message }; }
     await db.salvar('conversa', { de: 'ela', texto: r.texto, criado: new Date(Date.now() + 1).toISOString() });
-    $('#pensando').outerHTML = `<div class="msg ela">${md(r.texto)}${r.fornada ? `<br><a href="#/fornada/${r.fornada}">ver gráfico da queima ›</a>` : ''}${r.acao ? `<br><a href="#/${r.acao}">abrir ›</a>` : ''}</div>`;
+    $('#pensando').outerHTML = `<div class="msg ela">${md(r.texto)}${r.fornada ? `<br><a href="#/fornada/${r.fornada}">ver gráfico da queima ›</a>` : ''}${r.acao ? `<br><a href="#/${r.acao}">${r.acaoRotulo || 'abrir'} ›</a>` : ''}</div>`;
     scrollTo(0, document.body.scrollHeight);
   };
   comp.querySelector('form').onsubmit = e => { e.preventDefault(); const i = $('#msg'); const t = i.value; i.value = ''; enviar(t); };
   comp.querySelectorAll('.chip').forEach(c => c.onclick = () => enviar(c.textContent));
+  $('#fotochat').onchange = async e => {
+    const url = await lerFoto(e.target.files[0], 700); sessionStorage.fotoPrecificar = url;
+    const txt = 'Recebi a foto da peça. Para precificar, me diga o tipo e as medidas, por exemplo: **"caneca 8x9, 1h15 de trabalho"** (diâmetro × altura em cm). A foto vai junto para a ficha da peça.';
+    await db.salvar('conversa', { de: 'eu', texto: '📷 foto da peça', foto: url, criado: new Date().toISOString() });
+    await db.salvar('conversa', { de: 'ela', texto: txt, criado: new Date(Date.now() + 1).toISOString() });
+    $('#chat').insertAdjacentHTML('beforeend', `<div class="msg eu"><img src="${url}" style="max-width:180px;border-radius:10px;display:block"></div><div class="msg ela">${md(txt)}</div>`); scrollTo(0, document.body.scrollHeight);
+  };
   $('#ia').onclick = () => painelIA(usarIA);
 });
 async function painelIA(usarIA) {
@@ -446,7 +458,7 @@ rota('mais', async app => {
     <a href="#/clientes"><span class="i">👥</span>Clientes e alunas</a>
     <a href="#/estoque"><span class="i">🧱</span>Estoque de materiais</a>
     <a href="#/financeiro"><span class="i">💰</span>Financeiro</a>
-    <a href="#/calculadora"><span class="i">🧮</span>Calculadora de preço</a>
+    <a href="#/calculadora"><span class="i">🧮</span>Precificação (Ceres)</a>
     <a href="#/caderno"><span class="i">📓</span>Caderno de Queima</a>
     <a href="#/ajustes"><span class="i">⚙️</span>Ajustes e backup</a></div>
     <p class="mudo" style="margin-top:20px">Tudo fica guardado só neste aparelho. Faça backup de vez em quando em Ajustes.</p>`;
@@ -530,33 +542,86 @@ rota('financeiro', async (app, mesArg) => {
   fab(`#/editar/lancamentos/novo?data=${mes === mesAtual() ? hoje() : mes + '-01'}&tipo=Saída&pago=Pago`);
 });
 
-// ---------- CALCULADORA ----------
-rota('calculadora', async app => {
-  const cf = await config(); const es = await db.listar('esmaltes');
-  const ult = JSON.parse(localStorage.calc || '{}');
-  const v = (k, d) => ult[k] ?? d;
-  app.innerHTML = `<h1>Quanto custa esta peça?</h1><p class="mudo" style="margin-top:-4px">Argila + esmalte + a parte dela na fornada + o seu tempo.</p>
-    <form id="calc" class="cartao">
-      <div class="duas"><div class="campo"><label>Argila (g)</label><input name="argilaG" inputmode="decimal" value="${v('argilaG', 600)}"></div><div class="campo"><label>Argila R$/kg</label><input name="argilaKg" inputmode="decimal" value="${v('argilaKg', cf.argilaKg)}"></div></div>
-      <div class="campo"><label>Esmalte</label><select name="esm"><option value="">Digitar custo</option>${es.map(e => `<option value="${e.id}" ${ult.esm === e.id ? 'selected' : ''}>${esc(e.nome)} · ${reais(e.custoG)}/g</option>`).join('')}</select></div>
-      <div class="duas"><div class="campo"><label>Esmalte (g)</label><input name="esmalteG" inputmode="decimal" value="${v('esmalteG', 80)}"></div><div class="campo"><label>Esmalte R$/g</label><input name="custoG" inputmode="decimal" value="${v('custoG', 0.12)}"></div></div>
-      <div class="duas"><div class="campo"><label>Área na placa (cm²)</label><input name="area" inputmode="decimal" value="${v('area', 150)}"></div><div class="campo"><label>Horas de trabalho</label><input name="horas" inputmode="decimal" value="${v('horas', 1.5)}"></div></div>
-      <div class="duas"><div class="campo"><label>Valor da sua hora (R$)</label><input name="valorHora" inputmode="decimal" value="${v('valorHora', cf.valorHora)}"></div><div class="campo"><label>Margem (%)</label><input name="margem" inputmode="decimal" value="${v('margem', cf.margem)}"></div></div>
-      <p class="mudo">Fornada: biscoito ${reais(cf.custoBiscoito)} + esmalte ${reais(cf.custoEsmalte)} por ${num(cf.areaPlaca, 0)} cm² de placa (ajuste em Ajustes).</p>
-    </form><div id="res" class="cartao"></div>`;
-  const f = $('#calc');
-  const calc = () => {
-    const d = Object.fromEntries(new FormData(f)); localStorage.calc = JSON.stringify(d);
-    const e = es.find(x => x.id === d.esm); if (e && document.activeElement !== f.custoG) f.custoG.value = e.custoG || 0;
-    const argila = n(d.argilaG) / 1000 * n(d.argilaKg), esmalte = n(d.esmalteG) * n(f.custoG.value);
-    const forno = (n(cf.custoBiscoito) + n(cf.custoEsmalte)) * n(d.area) / n(cf.areaPlaca || 1600), mao = n(d.horas) * n(d.valorHora);
-    const custo = argila + esmalte + forno + mao, preco = custo * (1 + n(d.margem) / 100);
-    const redondo = preco < 50 ? Math.ceil(preco) : Math.ceil(preco / 5) * 5;
-    $('#res').innerHTML = `<table class="tabela"><tr><td>Argila</td><td class="n">${reais(argila)}</td></tr><tr><td>Esmalte</td><td class="n">${reais(esmalte)}</td></tr><tr><td>Forno (biscoito + esmalte)</td><td class="n">${reais(forno)}</td></tr><tr><td>Trabalho</td><td class="n">${reais(mao)}</td></tr><tr><th>Custo da peça</th><th class="n">${reais(custo)}</th></tr></table>
-      <p class="mudo" style="margin:12px 0 0">Preço sugerido (+${num(d.margem, 0)}%)</p><div class="resultado">${reais(preco)}</div><p class="mudo" style="margin:0">Arredondado para vitrine: <b>${reais(redondo)}</b></p>`;
+// ---------- PRECIFICAÇÃO (Ceres) ----------
+rota('calculadora', async (app, pecaId) => {
+  const cf = await config(); const es = (await db.listar('esmaltes')).sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  const forno = custoFornoPorCm2(await db.listar('fornadas'), cf);
+  const qs = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || ''));
+  const peca = pecaId ? await db.pegar('pecas', pecaId.split('?')[0]) : null;
+  const ult = JSON.parse(localStorage.prec || '{}');
+  const base = peca?.ficha || (qs.tipo ? {} : ult);
+  const st = {
+    nome: peca?.nome || base.nome || '', tipo: peca?.ficha?.tipo || qs.tipo || base.tipo || 'caneca', foto: peca?.foto || sessionStorage.fotoPrecificar || '',
+    d: qs.d || base.d || '', h: qs.h || base.h || '', base: base.base || '', espessura: base.espessura || '', argilaG: base.argilaG || '', esmalteG: base.esmalteG || '',
+    esmalteId: peca?.esmalteId || base.esmalteId || '', custoG: base.custoG || '', tempos: base.tempos || null, taxaPct: base.taxaPct ?? cf.taxaPct, margem: base.margem ?? cf.margem,
   };
-  f.oninput = calc; calc();
+  if (!st.d) { st.d = TIPOS[st.tipo].med.d; st.h = TIPOS[st.tipo].med.h; }
+  if (!st.tempos || qs.tipo) { st.tempos = { ...TIPOS[st.tipo].t }; if (qs.min) escalarTempos(st.tempos, +qs.min); }
+  sessionStorage.removeItem('fotoPrecificar');
+
+  app.innerHTML = `<h1>Precificação</h1><p class="mudo" style="margin-top:-4px">Ceres calcula o custo real da peça (material, queima, tempo, perdas) e compara com o que ateliês autorais cobram.</p>
+    <form id="pf">
+      <div class="cartao">
+        <div class="campo"><label>Foto da peça (opcional)</label><input type="file" accept="image/*" id="pfoto">${st.foto ? `<img class="foto-prev" id="pimg" src="${st.foto}">` : '<img class="foto-prev" id="pimg" hidden>'}</div>
+        <div class="campo"><label>Nome</label><input name="nome" value="${esc(st.nome)}" placeholder="ex.: Caneca Curacau"></div>
+        <div class="campo"><label>Tipo de peça</label><select name="tipo">${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}" ${k === st.tipo ? 'selected' : ''}>${t.nome}</option>`).join('')}</select></div>
+        <div class="duas"><div class="campo"><label>Diâmetro / largura (cm)</label><input name="d" inputmode="decimal" value="${esc(st.d)}"></div><div class="campo"><label>Altura (cm)</label><input name="h" inputmode="decimal" value="${esc(st.h)}"></div></div>
+        <div class="campo"><label>Esmalte</label><select name="esmalteId"><option value="">Escolha…</option>${es.map(e => `<option value="${e.id}" ${e.id === st.esmalteId ? 'selected' : ''}>${esc(e.nome)}${e.custoG ? ' · ' + reais(e.custoG) + '/g' : ''}</option>`).join('')}</select></div>
+        <details><summary class="mudo">Ajuste fino (peso real, espessura, custo do esmalte)</summary>
+          <div class="duas" style="margin-top:10px"><div class="campo"><label>Argila usada (g)</label><input name="argilaG" inputmode="decimal" value="${esc(st.argilaG)}" placeholder="estimado"></div><div class="campo"><label>Esmalte usado (g)</label><input name="esmalteG" inputmode="decimal" value="${esc(st.esmalteG)}" placeholder="estimado"></div></div>
+          <div class="duas"><div class="campo"><label>Espessura da parede (cm)</label><input name="espessura" inputmode="decimal" value="${esc(st.espessura)}" placeholder="0,6"></div><div class="campo"><label>Esmalte R$/g</label><input name="custoG" inputmode="decimal" value="${esc(st.custoG)}" placeholder="do cadastro ou 0,15"></div></div>
+        </details>
+      </div>
+      <div class="secao">Tempo de trabalho (minutos por peça)</div>
+      <div class="cartao"><div class="duas">${ETAPAS_TEMPO.map(([k, l]) => `<div class="campo"><label>${l}</label><input data-t="${k}" inputmode="numeric" value="${st.tempos[k] ?? 0}"></div>`).join('')}</div>
+        <p class="mudo" style="margin:0">Valor da sua hora: ${reais(cf.valorHora)} (muda em Ajustes). Os tempos começam com uma média para o tipo de peça; troque pelos seus.</p></div>
+      <div class="secao">Venda</div>
+      <div class="cartao"><div class="duas"><div class="campo"><label>Lucro sobre o custo (%)</label><input name="margem" inputmode="decimal" value="${esc(st.margem)}"></div><div class="campo"><label>Taxa da venda (%)</label><input name="taxaPct" inputmode="decimal" value="${esc(st.taxaPct)}"></div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${[['Pix/dinheiro', 0], ['Cartão', 4.5], ['Marketplace', 20]].map(([r, v]) => `<button type="button" class="chip" data-taxa="${v}">${r} ${v}%</button>`).join('')}</div>
+        <p class="mudo" style="margin-bottom:0">Taxas de exemplo; confira a da sua maquininha ou loja.</p></div>
+    </form>
+    <div id="pres"></div>`;
+
+  const f = $('#pf');
+  const ler = () => {
+    const d = Object.fromEntries(new FormData(f)); const tempos = {}; $$('[data-t]', f).forEach(i => tempos[i.dataset.t] = n(i.value));
+    const esm = es.find(e => e.id === d.esmalteId);
+    return { ...d, d: n(d.d), h: n(d.h), base: '', espessura: d.espessura ? n(d.espessura) : '', argilaG: d.argilaG ? n(d.argilaG) : '', esmalteG: d.esmalteG ? n(d.esmalteG) : '',
+      custoG: d.custoG ? n(d.custoG) : (n(esm?.custoG) || 0.15), custoGInformado: !!(d.custoG || n(esm?.custoG)), margem: n(d.margem), taxaPct: n(d.taxaPct), tempos, foto: $('#pimg').hidden ? '' : $('#pimg').src };
+  };
+  const calc = () => {
+    const p = ler(); if (!(p.d > 0 && p.h > 0)) { $('#pres').innerHTML = ''; return; }
+    localStorage.prec = JSON.stringify({ ...p, foto: '' });
+    const r = precificar(p, cf, forno);
+    const cores = { mao: '#A4573A', forno: '#D9822B', argila: '#8C6E54', esmalte: '#6F8C78', fixos: '#36527A', embalagem: '#B9AB9B', perdas: '#C7A38A', lucro: '#2A2320', taxa: '#9A8F86' };
+    const rot = { mao: 'Trabalho', forno: 'Queima', argila: 'Argila', esmalte: 'Esmalte', fixos: 'Fixos', embalagem: 'Embalagem', perdas: 'Perdas', lucro: 'Lucro', taxa: 'Taxa' };
+    const tot = Object.values(r.partes).reduce((a, b) => a + b, 0);
+    const [lo, hi] = r.faixa; const max = Math.max(hi, r.precoCusto, r.recomendado) * 1.1; const pos = v => Math.min(100, v / max * 100);
+    $('#pres').innerHTML = `<div class="secao">Resultado</div><div class="cartao">
+      <p class="mudo" style="margin:0">Preço sugerido</p><div class="resultado">${reais(r.recomendado)}</div>
+      <p class="mudo" style="margin:2px 0 12px">Custo de fazer ${reais(r.custo)} · preço pelo custo ${reais(r.precoCusto)}</p>
+      <div style="display:flex;height:16px;border-radius:8px;overflow:hidden">${Object.entries(r.partes).filter(([, v]) => v > 0).map(([k, v]) => `<i title="${rot[k]}" style="width:${v / tot * 100}%;background:${cores[k]}"></i>`).join('')}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px 12px;margin:8px 0 14px;font-size:.78rem">${Object.entries(r.partes).filter(([, v]) => v > 0).map(([k, v]) => `<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${cores[k]};margin-right:4px"></i>${rot[k]} ${reais(v)}</span>`).join('')}</div>
+      <p class="mudo" style="margin:0 0 6px">Faixa de ateliês autorais para este tamanho</p>
+      <div style="position:relative;height:30px;background:#EEE6DA;border-radius:8px"><div style="position:absolute;left:${pos(lo)}%;width:${pos(hi) - pos(lo)}%;top:0;bottom:0;background:#E2ECE4;border-radius:8px"></div>
+        <div title="pelo custo" style="position:absolute;left:${pos(r.precoCusto)}%;top:-3px;bottom:-3px;width:3px;background:var(--argila)"></div><div title="sugerido" style="position:absolute;left:${pos(r.recomendado)}%;top:-3px;bottom:-3px;width:3px;background:var(--tinta)"></div></div>
+      <div class="linha mudo" style="font-size:.75rem;margin-top:4px"><span>${reais(lo)}</span><span><b style="color:var(--argila)">|</b> pelo custo · <b>|</b> sugerido</span><span>${reais(hi)}</span></div>
+      <div class="msg ela" style="max-width:100%;margin-top:14px">${md(explicar(r, p.nome))}${p.custoGInformado ? '' : '\n\n<i>Esmalte sem custo cadastrado: usei R$ 0,15/g. Cadastre o custo real na ficha do esmalte.</i>'}${forno.real.biscoito || forno.real.esmalte ? '' : '\n<i>Queima calculada com os custos médios de Ajustes; quando houver fornadas com custo, uso a média real.</i>'}</div>
+      ${r.mercado.ex.length ? `<details style="margin-top:10px"><summary class="mudo">Referências de mercado (dez/2026)</summary><ul class="lista">${r.mercado.ex.map(([q, v]) => `<li class="linha"><span>${esc(q)}</span><b>${reais(v)}</b></li>`).join('')}</ul><p class="mudo">Fontes: ${FONTES.map(([a, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(a)}</a>`).join(' · ')}</p></details>` : ''}
+      <div class="btns"><button class="btn arg" id="salvarp">${peca ? 'Atualizar a peça' : 'Salvar como peça'}</button></div></div>`;
+    $('#salvarp').onclick = async () => {
+      const alvo = peca || { etapa: 'Modelagem', historico: [{ etapa: 'Modelagem', data: new Date().toISOString() }], quantidade: 1 };
+      Object.assign(alvo, { nome: p.nome || r.tipoNome, foto: p.foto || alvo.foto || '', esmalteId: p.esmalteId || alvo.esmalteId, argilaG: r.argilaG, esmalteG: r.esmalteG, area: Math.round(r.pegada), horas: Math.round(r.minutos / 6) / 10, preco: r.recomendado,
+        tamanho: alvo.tamanho || (r.area < 300 ? 'P' : r.area < 700 ? 'M' : 'G'), ficha: { ...p, foto: '', tipo: p.tipo, custo: Math.round(r.custo * 100) / 100, data: new Date().toISOString() } });
+      const s = await db.salvar('pecas', alvo); toast('Peça salva com o preço'); location.hash = '#/peca/' + s.id;
+    };
+  };
+  f.oninput = e => { if (e.target.name === 'tipo') { const T = TIPOS[e.target.value]; f.d.value = T.med.d; f.h.value = T.med.h; $$('[data-t]', f).forEach(i => i.value = T.t[i.dataset.t]); } calc(); };
+  $$('[data-taxa]', app).forEach(b => b.onclick = () => { f.taxaPct.value = b.dataset.taxa; calc(); });
+  $('#pfoto').onchange = async e => { const url = await lerFoto(e.target.files[0]); const i = $('#pimg'); i.src = url; i.hidden = false; };
+  calc();
 });
+function escalarTempos(t, total) { const s = Object.values(t).reduce((a, b) => a + b, 0); for (const k in t) t[k] = Math.round(t[k] * total / s); }
 
 // ---------- CADERNO ----------
 rota('caderno', async app => {
@@ -569,7 +634,7 @@ rota('caderno', async app => {
 // ---------- AJUSTES ----------
 rota('ajustes', async app => {
   const cf = await config();
-  const campos = [['valorHora', 'Valor da sua hora (R$)'], ['margem', 'Margem padrão (%)'], ['argilaKg', 'Argila padrão (R$/kg)'], ['tarifaKwh', 'Tarifa de energia (R$/kWh)'], ['potenciaKw', 'Potência do forno (kW)'], ['areaPlaca', 'Área útil das placas (cm²)'], ['custoBiscoito', 'Custo médio da fornada de biscoito (R$)'], ['custoEsmalte', 'Custo médio da fornada de esmalte (R$)']];
+  const campos = [['valorHora', 'Valor da sua hora (R$)'], ['margem', 'Margem padrão (%)'], ['argilaKg', 'Argila padrão (R$/kg)'], ['tarifaKwh', 'Tarifa de energia (R$/kWh)'], ['potenciaKw', 'Potência do forno (kW)'], ['areaPlaca', 'Área útil das placas (cm²)'], ['custoBiscoito', 'Custo médio da fornada de biscoito (R$)'], ['custoEsmalte', 'Custo médio da fornada de esmalte (R$)'], ['custosFixosMes', 'Custos fixos do ateliê por mês (R$): aluguel, internet, ferramentas'], ['pecasMes', 'Peças feitas por mês (média)'], ['perdaPct', 'Perdas: % de peças que quebram ou saem com defeito'], ['embalagem', 'Embalagem por peça (R$)'], ['taxaPct', 'Taxa de venda padrão (%)']];
   app.innerHTML = `<h1>Ajustes</h1><form id="aj" class="cartao">${campos.map(([k, l]) => `<div class="campo"><label>${l}</label><input name="${k}" inputmode="decimal" value="${num(cf[k], 2)}"></div>`).join('')}<button class="btn arg">Salvar ajustes</button></form>
     <div class="secao">Backup</div><div class="cartao"><p class="mudo" style="margin-top:0">Os dados ficam só neste aparelho. Baixe um backup e guarde no Drive ou mande para você mesma.</p>
     <div class="btns"><button class="btn" id="exp">Baixar backup</button><label class="btn sec" style="margin:0">Restaurar backup<input type="file" accept=".json,application/json" id="imp" hidden></label></div></div>
