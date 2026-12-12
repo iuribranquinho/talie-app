@@ -1,0 +1,173 @@
+// Agente "Brasa": roda 100% no celular.
+// 1) entende leituras do forno e calcula previsões (motor determinístico);
+// 2) faz contas de bancada (retração, absorção, patamar);
+// 3) responde dúvidas buscando no Caderno de Queima;
+// 4) opcional: um modelo de IA pequeno rodando no próprio aparelho (WebLLM) reescreve a resposta.
+import { KB } from './kb.js';
+import { lerMensagem, analisar, textoAnalise, PROGRAMAS_PADRAO } from './firing.js';
+import * as db from './db.js';
+
+const fold = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const STOP = new Set('a o as os de da do das dos e em um uma uns umas que qual quais por para pra com sem no na nos nas ao aos se eu voce meu minha minhas meus isso esse essa este esta como quando onde porque por que qual e é ser foi tem ter ja mais muito pode posso devo fazer faz the'.split(' '));
+const tok = s => fold(s).replace(/[^a-z0-9.,°]+/g, ' ').split(' ').map(w => w.replace(/[.,]$/, '')).filter(w => w && !STOP.has(w));
+
+// índice BM25 simples
+const DOCS = KB.map(d => ({ d, toks: [...tok(d.titulo), ...tok(d.titulo), ...tok(d.tags), ...tok(d.tags), ...tok(d.texto)] }));
+const N = DOCS.length, avg = DOCS.reduce((s, x) => s + x.toks.length, 0) / N;
+const DF = {};
+for (const x of DOCS) for (const w of new Set(x.toks)) DF[w] = (DF[w] || 0) + 1;
+export function buscar(q, n = 2) {
+  const qt = tok(q);
+  const pref = w => Object.keys(DF).filter(k => k.length > 4 && w.length > 4 && k.startsWith(w.slice(0, 5)));
+  const termos = new Set(qt.flatMap(w => DF[w] ? [w] : pref(w)));
+  const res = DOCS.map(x => {
+    let s = 0;
+    for (const w of termos) {
+      const f = x.toks.filter(t => t === w).length; if (!f) continue;
+      const idf = Math.log(1 + (N - DF[w] + 0.5) / (DF[w] + 0.5));
+      s += idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * x.toks.length / avg));
+    }
+    return { d: x.d, s };
+  }).filter(r => r.s > 0).sort((a, b) => b.s - a.s);
+  return res.slice(0, n);
+}
+
+const num = s => parseFloat(String(s).replace(',', '.'));
+const fmt = (n, d = 1) => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: d });
+export const minDoDia = (d = new Date()) => d.getHours() * 60 + d.getMinutes();
+
+// ---------- queima ativa ----------
+export async function queimaAtiva() {
+  const fs = await db.listar('fornadas');
+  return fs.filter(f => f.acompanhamento && !f.acompanhamento.encerrada).sort((a, b) => (b.atualizado || '').localeCompare(a.atualizado || ''))[0];
+}
+
+// minutos relativos à meia-noite do dia da partida
+function minRel(acomp, minutoDoDia, agora = new Date()) {
+  const base = new Date(acomp.dataBase); // meia-noite do dia da partida
+  const hoje = new Date(agora); hoje.setHours(0, 0, 0, 0);
+  let dias = Math.round((hoje - base) / 864e5);
+  let t = dias * 1440 + minutoDoDia;
+  // se a hora digitada é "do futuro" em relação a agora, era de ontem
+  if (t > dias * 1440 + minDoDia(agora) + 30) t -= 1440;
+  return t;
+}
+
+export function programaDaFornada(f) {
+  if (f.programa?.segmentos?.length) return f.programa;
+  return PROGRAMAS_PADRAO.find(p => p.tipo === (f.tipo === 'biscoito' ? 'biscoito' : 'esmalte'));
+}
+
+export async function registrarLeitura(f, temp, minutoDoDia, inicio = false) {
+  const agora = new Date();
+  if (!f.acompanhamento || inicio) {
+    const base = new Date(agora); base.setHours(0, 0, 0, 0);
+    if (minutoDoDia > minDoDia(agora) + 30) base.setDate(base.getDate() - 1);
+    f.acompanhamento = { dataBase: base.toISOString(), inicio: { t: minutoDoDia, T: temp }, leituras: [] };
+    if (!f.status || f.status === 'planejada') f.status = 'queimando';
+  }
+  const t = minRel(f.acompanhamento, minutoDoDia, agora);
+  f.acompanhamento.leituras.push({ t, T: temp });
+  await db.salvar('fornadas', f);
+  return analisar({ programa: programaDaFornada(f), inicio: f.acompanhamento.inicio, leituras: f.acompanhamento.leituras, desligou: f.acompanhamento.desligou });
+}
+
+// ---------- IA local opcional (WebLLM) ----------
+let engine = null, carregando = null;
+export const MODELOS = [
+  { id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC', nome: 'Leve (~400 MB)', obs: 'rápido, respostas mais simples' },
+  { id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', nome: 'Médio (~1 GB)', obs: 'melhor português, precisa de celular recente' },
+];
+export const iaDisponivel = () => !!navigator.gpu;
+export const iaPronta = () => !!engine;
+export async function carregarIA(modelo, progresso) {
+  if (engine) return engine;
+  if (carregando) return carregando;
+  carregando = (async () => {
+    const webllm = await import('https://esm.run/@mlc-ai/web-llm');
+    engine = await webllm.CreateMLCEngine(modelo, { initProgressCallback: p => progresso && progresso(p) });
+    return engine;
+  })();
+  try { return await carregando; } finally { carregando = null; }
+}
+async function reescreverComIA(pergunta, trechos, base) {
+  if (!engine) return null;
+  const ctx = trechos.map(t => `## ${t.d.titulo}\n${t.d.texto}`).join('\n\n');
+  const r = await engine.chat.completions.create({
+    messages: [
+      { role: 'system', content: 'Você é a Brasa, assistente do ateliê de cerâmica Taliê. Responda em português do Brasil, curto e prático, usando SOMENTE as informações do caderno abaixo. Se o caderno não tiver a resposta, diga que não sabe.\n\n' + ctx },
+      { role: 'user', content: pergunta },
+    ], temperature: 0.3, max_tokens: 350,
+  });
+  return r.choices?.[0]?.message?.content?.trim() || base;
+}
+
+// ---------- roteador de intenções ----------
+export async function responder(texto, { usarIA = false } = {}) {
+  const t = fold(texto);
+  const nums = (texto.match(/\d+(?:[.,]\d+)?/g) || []).map(num);
+
+  // contas de bancada
+  if (/retra/.test(t) && nums.length >= 2) {
+    const [c0, cf] = nums; const r = (c0 - cf) / c0 * 100;
+    return { texto: `**Retração linear: ${fmt(r, 1)}%**\nR = (C₀ − Cf) ÷ C₀ × 100 = (${fmt(c0, 2)} − ${fmt(cf, 2)}) ÷ ${fmt(c0, 2)} × 100.\nReferência: a Oxid Stone Beige retrai 12–14% a 1.240 °C (14–16% com pintas).` };
+  }
+  if (/absor/.test(t) && nums.length >= 2) {
+    let [mu, ms] = nums; if (ms > mu) [mu, ms] = [ms, mu];
+    const a = (mu - ms) / ms * 100;
+    return { texto: `**Absorção de água: ${fmt(a, 2)}%**\nA = (Mu − Ms) ÷ Ms × 100 = (${fmt(mu, 2)} − ${fmt(ms, 2)}) ÷ ${fmt(ms, 2)} × 100.\n${a < 1 ? 'Abaixo de 1%: massa bem vitrificada (alta temperatura).' : a > 15 ? 'Acima de 15%: porosidade de biscoito, boa para receber esmalte.' : 'Faixa intermediária: confira se a queima chegou ao cone alvo.'}` };
+  }
+  if (/patamar|soak/.test(t) && /convert|troca|equival|sem patamar|baixar|reduz/.test(t) && nums.length >= 2) {
+    const [a, b] = nums.filter(n => n > 500);
+    if (a && b) return { texto: `Regra de bolso do caderno: −1 °C no pico = +1 min de patamar.\nPara sair de ${fmt(a, 0)} °C e ir para ${fmt(b, 0)} °C, acrescente **~${fmt(Math.abs(a - b), 0)} min de patamar**. Confirme com cone testemunho.` };
+  }
+
+  // leitura de forno: mensagem curta com temperatura (e hora)
+  const leitura = lerMensagem(texto, minDoDia());
+  const pareceLeitura = leitura && texto.trim().length <= 40 && !/\?/.test(texto) && (leitura.temp >= 15) && !/retra|absor|cone|massa|esmalte\b/.test(t);
+  if (pareceLeitura) {
+    let f = await queimaAtiva();
+    if (!f) {
+      if (!leitura.inicio) return { texto: 'Não tem nenhuma queima em andamento. Abra **Fornadas → nova fornada → Acompanhar queima**, ou me mande algo como "começou 35 01:20" para eu iniciar uma queima de esmalte padrão (2,5 °C/min, 1195 °C, 20 min).', acao: 'fornadas' };
+      f = await db.salvar('fornadas', { nome: 'Queima ' + new Date().toLocaleDateString('pt-BR'), tipo: 'esmalte', data: new Date().toISOString().slice(0, 10), status: 'queimando', programa: PROGRAMAS_PADRAO[0], custo: '', pecas: [] });
+    }
+    if (leitura.desc && f.acompanhamento && !f.acompanhamento.desligou && /desligou/.test(t)) {
+      f.acompanhamento.desligou = minRel(f.acompanhamento, leitura.hora);
+    }
+    const a = await registrarLeitura(f, leitura.temp, leitura.hora, leitura.inicio && !f.acompanhamento);
+    const prog = programaDaFornada(f);
+    return { texto: `🔥 *${f.nome}* · ${prog.nome}\n\n` + textoAnalise(a), fornada: f.id };
+  }
+
+  // perguntas sobre os dados do ateliê
+  if (/estoque|acabando|falta/.test(t) && !/patamar/.test(t)) {
+    const ms = await db.listar('materiais');
+    const baixos = ms.filter(m => +m.qtd <= +m.minimo);
+    if (!ms.length) return { texto: 'Ainda não há materiais cadastrados no estoque.' };
+    return { texto: baixos.length ? '**Abaixo do mínimo:**\n' + baixos.map(m => `• ${m.nome}: ${fmt(m.qtd)} ${m.unidade || ''} (mínimo ${fmt(m.minimo)})`).join('\n') : 'Tudo acima do estoque mínimo. 👍' };
+  }
+  if (/encomenda|prazo|entrega/.test(t)) {
+    const es = (await db.listar('encomendas')).filter(e => e.status !== 'entregue').sort((a, b) => (a.prazo || '9').localeCompare(b.prazo || '9'));
+    return { texto: es.length ? '**Encomendas em aberto:**\n' + es.map(e => `• ${e.titulo || 'Encomenda'}${e.cliente ? ' · ' + e.cliente : ''}${e.prazo ? ' · prazo ' + new Date(e.prazo + 'T12:00').toLocaleDateString('pt-BR') : ''}`).join('\n') : 'Nenhuma encomenda em aberto.' };
+  }
+  if (/quantas pecas|pecas (em|na|no)|producao/.test(t)) {
+    const ps = await db.listar('pecas'); const por = {};
+    for (const p of ps) por[p.etapa || 'Modelagem'] = (por[p.etapa || 'Modelagem'] || 0) + 1;
+    return { texto: ps.length ? '**Peças por etapa:**\n' + Object.entries(por).map(([k, v]) => `• ${k}: ${v}`).join('\n') : 'Nenhuma peça cadastrada ainda.' };
+  }
+  if (/preco|cobrar|custo da peca|quanto vend/.test(t)) {
+    return { texto: 'Para o preço, use a **Calculadora** (menu Mais): ela soma argila, esmalte, a parte da peça na fornada e as horas de trabalho, e aplica a sua margem.', acao: 'calculadora' };
+  }
+  if (/^(oi|ola|bom dia|boa tarde|boa noite|ajuda|help)\b/.test(t) || t.trim() === '?') {
+    return { texto: 'Oi! Eu sou a Brasa, do ateliê Taliê. Posso:\n• acompanhar a queima: mande a leitura do visor, ex. **"437 23:10"** ou **"descendo 568 06:28"**;\n• fazer contas: **"retração 10 8,7"**, **"absorção 52,1 50"**;\n• tirar dúvidas do Caderno de Queima: **"por que deu pinhole?"**, **"qual cone é 1240?"**;\n• ver o ateliê: **"estoque"**, **"encomendas"**, **"peças em produção"**.' };
+  }
+
+  // conhecimento
+  const achados = buscar(texto, 2);
+  if (!achados.length) return { texto: 'Não achei isso no Caderno de Queima. Tente outras palavras (ex.: "patamar", "cone 6", "esmalte escorreu", "biscoito").' };
+  let base = achados.map((r, i) => `**${r.d.titulo}**\n${r.d.texto}`).join('\n\n');
+  if (usarIA && engine) {
+    try { const ia = await reescreverComIA(texto, achados, base); if (ia) return { texto: ia + `\n\n_Fonte: Caderno de Queima · ${achados.map(a => a.d.titulo).join(', ')}_`, ia: true }; } catch (e) { console.warn(e); }
+  }
+  return { texto: base + '\n\n_Fonte: Caderno de Queima Taliê_' };
+}
