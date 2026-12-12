@@ -1,5 +1,5 @@
 // Catálogo de esmaltes do Ateliê Taliê (dados dos fornecedores, 25/11/2026).
-// As fotos dos fornecedores não ficam no site público: entram por "Importar fotos do catálogo".
+// Fotos: recorte quadrado da foto real de cada esmalte (img/esmaltes/<código>.jpg).
 const OX = 'Oxid', CC = 'Casa do Ceramista';
 const ALTA_OX = '1240 °C (alta)', MISTA_OX = '1000 a 1240 °C (mista)', ALTA_OX2 = '1220 a 1240 °C (alta)';
 const ALTA_CC = 'Cone 6–7 (1220 a 1240 °C)', MISTA_CC = 'Mista: cone 07–7 (980 a 1240 °C)';
@@ -30,7 +30,7 @@ export const CATALOGO = [
   ['MX 602', 'Preto Ébano', CC, 'Não', 'Não', MISTA_CC, 'Estável brilhante', '#1A1A1A'],
   ['123', 'Branco Brilhante', CC, 'Não', 'Não', MISTA_CC, 'Estável brilhante', '#F4F2EC'],
   ['AT 530', 'Vermelho Amor', CC, 'Não', 'Não', ALTA_CC, 'Estável brilhante', '#C9282C'],
-].map(([codigo, nome, marca, reativo, escorre, temperatura, acabamento, cor, obs]) => ({ codigo, nome, marca, reativo, escorre, temperatura, acabamento, cor, obs: obs || '' }));
+].map(([codigo, nome, marca, reativo, escorre, temperatura, acabamento, cor, obs]) => ({ codigo, nome, marca, reativo, escorre, temperatura, acabamento, cor, obs: obs || '', foto: 'img/esmaltes/' + codigo.replace(/\s/g, '') + '.jpg' }));
 
 export const LEGENDA = {
   reativo: 'Sim: reage na queima e cria nuances, manchas ou cristais (cada peça sai diferente). Semi: nuances suaves. Pouco: base uniforme com leve efeito de borda. Não: cor uniforme e previsível.',

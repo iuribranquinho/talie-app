@@ -64,7 +64,7 @@ textarea{min-height:84px;resize:vertical}
 .esm-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .esm{border-radius:14px;overflow:hidden;background:var(--cartao);border:1px solid var(--linha);text-decoration:none;color:inherit}
 .esm .amostra{height:92px;position:relative;background-size:cover;background-position:center}
-.esm .amostra::after{content:'';position:absolute;inset:0;background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.45),transparent 45%),linear-gradient(transparent 60%,rgba(0,0,0,.12))}
+
 .esm .info{padding:8px 10px}.esm .info b{display:block;font-size:.9rem}.esm .info span{font-size:.74rem;color:var(--suave)}
 /* brasa (chat) */
 .chat{display:flex;flex-direction:column;gap:10px;padding-bottom:120px}

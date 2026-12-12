@@ -163,7 +163,7 @@ async function formulario(app, col, id, padrao = {}) {
   $('#frm').onsubmit = async ev => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
-    for (const c of e.campos) { if (c.t === 'foto') obj[c.k] = fd.get(c.k) || ''; else obj[c.k] = c.t === 'number' ? (fd.get(c.k) === '' ? '' : n(fd.get(c.k))) : fd.get(c.k); }
+    for (const c of e.campos) { if (c.t === 'foto') { const v = fd.get(c.k) || ''; if (v !== obj[c.k]) { obj.fotoPropria = true; obj.fotoCatalogo = false; } obj[c.k] = v; } else obj[c.k] = c.t === 'number' ? (fd.get(c.k) === '' ? '' : n(fd.get(c.k))) : fd.get(c.k); }
     if (col === 'pecas') { obj.historico = obj.historico || []; if (!obj.historico.length || obj.historico.at(-1).etapa !== obj.etapa) obj.historico.push({ etapa: obj.etapa, data: new Date().toISOString() }); }
     await db.salvar(col, obj); toast('Salvo'); history.back();
   };
@@ -457,8 +457,8 @@ export async function carregarCatalogo() {
   const limpa = c => (c || '').replace(/\s/g, '');
   for (const c of CATALOGO) {
     const e = atuais.find(x => limpa(x.codigo) === limpa(c.codigo));
-    if (e) { for (const k of ['nome', 'marca', 'reativo', 'escorre', 'temperatura', 'acabamento']) e[k] = c[k]; if (!e.cor) e.cor = c.cor; e.catalogo = true; await db.salvar('esmaltes', e); }
-    else { await db.salvar('esmaltes', { ...c, catalogo: true, custoG: '', estoqueG: '', minimoG: '' }); novos++; }
+    if (e) { for (const k of ['nome', 'marca', 'reativo', 'escorre', 'temperatura', 'acabamento']) e[k] = c[k]; if (!e.cor) e.cor = c.cor; if (!e.foto || e.fotoCatalogo || String(e.foto).startsWith('data:') && !e.fotoPropria) { e.foto = c.foto; e.fotoCatalogo = true; } e.catalogo = true; await db.salvar('esmaltes', e); }
+    else { await db.salvar('esmaltes', { ...c, catalogo: true, fotoCatalogo: true, custoG: '', estoqueG: '', minimoG: '' }); novos++; }
   }
   return novos;
 }
@@ -573,22 +573,14 @@ rota('ajustes', async app => {
   app.innerHTML = `<h1>Ajustes</h1><form id="aj" class="cartao">${campos.map(([k, l]) => `<div class="campo"><label>${l}</label><input name="${k}" inputmode="decimal" value="${num(cf[k], 2)}"></div>`).join('')}<button class="btn arg">Salvar ajustes</button></form>
     <div class="secao">Backup</div><div class="cartao"><p class="mudo" style="margin-top:0">Os dados ficam só neste aparelho. Baixe um backup e guarde no Drive ou mande para você mesma.</p>
     <div class="btns"><button class="btn" id="exp">Baixar backup</button><label class="btn sec" style="margin:0">Restaurar backup<input type="file" accept=".json,application/json" id="imp" hidden></label></div></div>
-    <div class="secao">Catálogo de esmaltes</div><div class="cartao"><p class="mudo" style="margin-top:0">Carrega os 26 esmaltes do catálogo. As fotos dos fornecedores vêm num arquivo à parte (catalogo-fotos-talie.json), que não fica no site público.</p>
-    <div class="btns"><button class="btn sec" id="cat2">Carregar catálogo</button><label class="btn sec" style="margin:0">Importar fotos do catálogo<input type="file" accept=".json,application/json" id="impfotos" hidden></label></div></div>
+    <div class="secao">Catálogo de esmaltes</div><div class="cartao"><p class="mudo" style="margin-top:0">Carrega (ou atualiza) os 26 esmaltes do catálogo, com a foto real de cada um. Não apaga custo, estoque nem anotações.</p>
+    <div class="btns"><button class="btn sec" id="cat2">Carregar / atualizar catálogo</button></div></div>
     <div class="secao">Começar com exemplos</div><div class="cartao"><p class="mudo" style="margin-top:0">Coloca algumas peças, esmaltes e uma fornada de exemplo para ver o app funcionando. Dá para apagar depois.</p><button class="btn sec" id="exemplo">Carregar exemplos</button></div>
     <p class="mudo">taliê. cerâmica · app pessoal · versão 0.1</p>`;
   $('#aj').onsubmit = async e => { e.preventDefault(); const o = {}; for (const [k] of campos) o[k] = n(e.target[k].value); await db.cfg('ateliê', o); toast('Ajustes salvos'); };
   $('#exp').onclick = async () => { const o = await db.exportar(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o)], { type: 'application/json' })); a.download = `talie-backup-${hoje()}.json`; a.click(); };
   $('#imp').onchange = async e => { try { const o = JSON.parse(await e.target.files[0].text()); if (!confirm('Substituir os dados atuais pelo backup?')) return; await db.importar(o); toast('Backup restaurado'); } catch (err) { toast(err.message); } };
   $('#cat2').onclick = async () => { const nv = await carregarCatalogo(); toast(`Catálogo carregado (${nv} novos)`); };
-  $('#impfotos').onchange = async e => {
-    try {
-      const o = JSON.parse(await e.target.files[0].text()); if (o.app !== 'talie-catalogo') throw new Error('Arquivo não é o catálogo de fotos');
-      await carregarCatalogo(); const es = await db.listar('esmaltes'); let k = 0;
-      for (const x of es) { const f = o.fotos[(x.codigo || '').replace(/\s/g, '')]; if (f) { x.foto = f; await db.salvar('esmaltes', x); k++; } }
-      toast(`${k} fotos colocadas`);
-    } catch (err) { toast(err.message); }
-  };
   $('#exemplo').onclick = async () => { await exemplos(); toast('Exemplos carregados'); location.hash = '#/'; };
 });
 
@@ -611,5 +603,7 @@ async function exemplos() {
 }
 
 // ---------- iniciar ----------
+// atualiza o catálogo de quem já tinha carregado a versão sem fotos
+(async () => { if ((await db.cfg('catalogoVersao') || 0) < 2) { if ((await db.listar('esmaltes')).some(e => e.catalogo)) await carregarCatalogo(); await db.cfg('catalogoVersao', 2); if (location.hash.startsWith('#/esmalte')) render(); } })();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
