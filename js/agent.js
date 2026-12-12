@@ -139,6 +139,23 @@ export async function responder(texto, { usarIA = false } = {}) {
     return { texto: `🔥 *${f.nome}* · ${prog.nome}\n\n` + textoAnalise(a), fornada: f.id };
   }
 
+  // catálogo de esmaltes
+  if (/esmalte/.test(t) && /quais|lista|catalogo|tenho|temos|mostra|algum/.test(t)) {
+    const es = await db.listar('esmaltes');
+    if (!es.length) return { texto: 'O catálogo ainda não foi carregado. Abra **Esmaltes → Carregar catálogo**.', acao: 'esmaltes' };
+    let f = es, crit = [];
+    if (/nao escorr|sem escorr|que nao escorre/.test(t)) { f = f.filter(e => e.escorre === 'Não'); crit.push('não escorrem'); }
+    else if (/escorr|flui/.test(t)) { f = f.filter(e => ['Sim', 'Fluido', 'Leve'].includes(e.escorre)); crit.push('podem escorrer'); }
+    if (/nao reativ|uniforme|estave/.test(t)) { f = f.filter(e => e.reativo === 'Não'); crit.push('cor uniforme'); }
+    else if (/reativ/.test(t)) { f = f.filter(e => ['Sim', 'Semi'].includes(e.reativo)); crit.push('reativos'); }
+    if (/mista|baixa|1000|980/.test(t)) { f = f.filter(e => /mista/i.test(e.temperatura || '')); crit.push('temperatura mista'); }
+    if (/oxid/.test(t)) { f = f.filter(e => e.marca === 'Oxid'); crit.push('Oxid'); }
+    if (/casa do ceramista/.test(t)) { f = f.filter(e => e.marca === 'Casa do Ceramista'); crit.push('Casa do Ceramista'); }
+    const cores = { verd: /verde|cactus|maldivas|curacau|coco/, azu: /azul|safira|enseada|maldivas|curacau|cactus/, vermelh: /vermelh|framboesa|tijolo/, ros: /rosa|framboesa/, branc: /branco|transparente|gelatto/, rox: /roxo|lavanda|iris|íris/, amarel: /amarelo|caramelo/, pret: /preto/, marr: /cafe|café|tijolo|gelatto|iris|íris|coco/ };
+    for (const [c, re] of Object.entries(cores)) if (new RegExp('\\b' + c).test(t)) { f = f.filter(e => re.test(fold(e.nome))); crit.push({ verd: 'verde', azu: 'azul', vermelh: 'vermelho', ros: 'rosa', branc: 'branco', rox: 'roxo', amarel: 'amarelo', pret: 'preto', marr: 'marrom' }[c]); }
+    return { texto: f.length ? `**${f.length} esmalte${f.length > 1 ? 's' : ''}${crit.length ? ' (' + crit.join(', ') + ')' : ''}:**\n` + f.map(e => `• ${e.codigo} ${e.nome} · ${e.marca} · reativo ${(e.reativo || '?').toLowerCase()}, escorre ${(e.escorre || '?').toLowerCase()}`).join('\n') : 'Nenhum esmalte do catálogo com esse critério.', acao: 'esmaltes' };
+  }
+
   // perguntas sobre os dados do ateliê
   if (/estoque|acabando|falta/.test(t) && !/patamar/.test(t)) {
     const ms = await db.listar('materiais');

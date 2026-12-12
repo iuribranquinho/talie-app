@@ -1,6 +1,7 @@
 import * as db from './db.js';
 import * as brasa from './agent.js';
 import { analisar, textoAnalise, PROGRAMAS_PADRAO, curvaTeorica, hhmm } from './firing.js';
+import { CATALOGO } from './catalogo.js';
 
 // ---------- utilidades ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -66,13 +67,14 @@ const ESQ = {
     { k: 'codigo', l: 'Código', t: 'text', meia: 1 },
     { k: 'marca', l: 'Marca', t: 'text', dica: 'Oxid, próprio…', meia: 1 },
     { k: 'cor', l: 'Cor principal', t: 'color', meia: 1 },
-    { k: 'acabamento', l: 'Acabamento', t: 'select', op: ['Brilhante', 'Acetinado', 'Fosco', 'Reativo', 'Cristalino', 'Transparente'], meia: 1 },
+    { k: 'acabamento', l: 'Acabamento', t: 'text', dica: 'Brilhante, reativo, fosco…', meia: 1 },
+    { k: 'reativo', l: 'Reativo', t: 'select', op: ['Não', 'Pouco', 'Semi', 'Sim'], meia: 1 },
     { k: 'temperatura', l: 'Temperatura (°C)', t: 'text', dica: '1220–1240', meia: 1 },
     { k: 'camadas', l: 'Camadas', t: 'text', dica: '3 a 4', meia: 1 },
     { k: 'custoG', l: 'Custo por grama (R$)', t: 'number', meia: 1 },
     { k: 'estoqueG', l: 'Estoque (g)', t: 'number', meia: 1 },
     { k: 'minimoG', l: 'Estoque mínimo (g)', t: 'number', meia: 1 },
-    { k: 'escorre', l: 'Escorrimento', t: 'select', op: ['Baixo', 'Médio', 'Alto'], meia: 1 },
+    { k: 'escorre', l: 'Escorre', t: 'select', op: ['Não', 'Leve', 'Fluido', 'Sim'], meia: 1 },
     { k: 'receita', l: 'Receita / lote', t: 'textarea', dica: 'matérias-primas e %; data do lote; rendimento' },
     { k: 'obs', l: 'Testes e observações', t: 'textarea' }] },
   materiais: { titulo: 'Material', campos: [
@@ -404,7 +406,7 @@ rota('brasa', async app => {
     <div id="iapainel"></div>
     <div class="chat" id="chat">${msgs.map(m => `<div class="msg ${m.de}">${md(m.texto)}<span class="hora">${new Date(m.criado).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`).join('')}</div>`;
   const comp = document.createElement('div'); comp.className = 'compor';
-  comp.innerHTML = `<div class="chips">${['Começou 35 ' + new Date().toTimeString().slice(0, 5), 'Por que deu pinhole?', 'Qual cone é 1240?', 'Retração 10 8,7', 'Estoque', 'Encomendas', 'Esmalte escorreu'].map(c => `<button class="chip">${esc(c)}</button>`).join('')}</div>
+  comp.innerHTML = `<div class="chips">${['Começou 35 ' + new Date().toTimeString().slice(0, 5), 'Por que deu pinhole?', 'Qual cone é 1240?', 'Retração 10 8,7', 'Quais esmaltes não escorrem?', 'Estoque', 'Encomendas', 'Esmalte escorreu'].map(c => `<button class="chip">${esc(c)}</button>`).join('')}</div>
     <form><input id="msg" placeholder="Leitura do forno ou pergunta…" autocomplete="off" enterkeyhint="send"><button class="btn arg">Enviar</button></form>`;
   document.body.append(comp);
   const enviar = async texto => {
@@ -450,11 +452,37 @@ rota('mais', async app => {
     <p class="mudo" style="margin-top:20px">Tudo fica guardado só neste aparelho. Faça backup de vez em quando em Ajustes.</p>`;
 });
 
+export async function carregarCatalogo() {
+  const atuais = await db.listar('esmaltes'); let novos = 0;
+  const limpa = c => (c || '').replace(/\s/g, '');
+  for (const c of CATALOGO) {
+    const e = atuais.find(x => limpa(x.codigo) === limpa(c.codigo));
+    if (e) { for (const k of ['nome', 'marca', 'reativo', 'escorre', 'temperatura', 'acabamento']) e[k] = c[k]; if (!e.cor) e.cor = c.cor; e.catalogo = true; await db.salvar('esmaltes', e); }
+    else { await db.salvar('esmaltes', { ...c, catalogo: true, custoG: '', estoqueG: '', minimoG: '' }); novos++; }
+  }
+  return novos;
+}
+const escorreRisco = e => ['Sim', 'Fluido', 'Leve'].includes(e.escorre);
+const FILTROS = {
+  todos: ['Todos', () => true], oxid: ['Oxid', e => e.marca === 'Oxid'], cc: ['Casa do Ceramista', e => e.marca === 'Casa do Ceramista'],
+  reativo: ['Reativos', e => ['Sim', 'Semi'].includes(e.reativo)], estavel: ['Cor uniforme', e => e.reativo === 'Não'],
+  naoescorre: ['Não escorrem', e => e.escorre === 'Não'], escorre: ['Escorrem', escorreRisco], mista: ['Temp. mista', e => /mista/i.test(e.temperatura || '')],
+};
 rota('esmaltes', async app => {
-  const es = (await db.listar('esmaltes')).sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
-  app.innerHTML = `<h1>Esmaltes</h1>${es.length ? `<div class="esm-grade">${es.map(e => `<a class="esm" href="#/esmalte/${e.id}"><div class="amostra" style="background-color:${esc(e.cor || '#ccc')};${e.foto ? `background-image:url(${e.foto})` : ''}"></div>
-    <div class="info"><b>${esc(e.nome)}</b><span>${esc([e.codigo, e.marca, e.acabamento].filter(Boolean).join(' · '))}</span>${e.minimoG !== '' && e.minimoG != null && n(e.estoqueG) <= n(e.minimoG) ? '<br><span class="tag alerta">estoque baixo</span>' : ''}</div></a>`).join('')}</div>`
-    : '<div class="vazio"><span class="ic">🎨</span>Cadastre os esmaltes com foto da plaquinha de teste, cor, temperatura e custo por grama.</div>'}`;
+  const es = (await db.listar('esmaltes')).sort((a, b) => (a.marca || '').localeCompare(b.marca || '') || (a.codigo || a.nome || '').localeCompare(b.codigo || b.nome || '', 'pt', { numeric: true }));
+  const temCat = es.some(e => e.catalogo);
+  const fil = FILTROS[sessionStorage.filtroEsm] ? sessionStorage.filtroEsm : 'todos', q = (sessionStorage.buscaEsm || '').toLowerCase();
+  const lista = es.filter(FILTROS[fil][1]).filter(e => !q || `${e.nome} ${e.codigo} ${e.marca} ${e.acabamento}`.toLowerCase().includes(q));
+  const bolinha = (v, rot) => `<span class="tag ${v && v !== 'Não' ? 'fogo' : ''}">${v && v !== 'Não' ? '●' : '○'} ${rot}${v && !['Sim', 'Não'].includes(v) ? ' (' + v.toLowerCase() + ')' : ''}</span>`;
+  app.innerHTML = `<div class="linha"><h1 style="margin:0">Esmaltes</h1><span class="mudo">${lista.length} de ${es.length}</span></div>
+    ${temCat ? '' : `<div class="cartao" style="margin-top:12px"><b>Catálogo da Taliê</b><p class="mudo">26 esmaltes da Oxid e da Casa do Ceramista, com reativo, escorrimento, temperatura e acabamento.</p><button class="btn arg" id="cat">Carregar catálogo</button></div>`}
+    ${es.length ? `<input id="bq" placeholder="Buscar nome, código ou acabamento" value="${esc(sessionStorage.buscaEsm || '')}" style="margin:12px 0 8px">
+    <div style="display:flex;gap:6px;overflow-x:auto;margin-bottom:12px">${Object.entries(FILTROS).map(([k, [r]]) => `<button class="chip" data-f="${k}" style="${k === fil ? 'background:var(--tinta);color:#fff;border-color:var(--tinta)' : ''}">${r}</button>`).join('')}</div>
+    <div class="esm-grade">${lista.map(e => `<a class="esm" href="#/esmalte/${e.id}"><div class="amostra" style="background-color:${esc(e.cor || '#ccc')};${e.foto ? `background-image:url(${e.foto})` : ''}"></div>
+    <div class="info"><b>${esc(e.nome)}</b><span>${esc([e.codigo, e.marca].filter(Boolean).join(' · '))}</span><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">${bolinha(e.reativo, 'reativo')}${bolinha(e.escorre, 'escorre')}</div>${e.minimoG !== '' && e.minimoG != null && n(e.estoqueG) <= n(e.minimoG) ? '<span class="tag alerta" style="margin-top:4px">estoque baixo</span>' : ''}</div></a>`).join('') || '<p class="mudo">Nenhum esmalte com esse filtro.</p>'}</div>` : ''}`;
+  const cb = $('#cat'); if (cb) cb.onclick = async () => { const nv = await carregarCatalogo(); toast(`${nv} esmaltes adicionados`); render(); };
+  $$('[data-f]', app).forEach(b => b.onclick = () => { sessionStorage.filtroEsm = b.dataset.f; render(); });
+  const bq = $('#bq'); if (bq) bq.oninput = e => { sessionStorage.buscaEsm = e.target.value; clearTimeout(render.t); render.t = setTimeout(async () => { await render(); const i = $('#bq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 400); };
   fab('#/editar/esmaltes/novo');
 });
 rota('esmalte', async (app, id) => {
@@ -462,11 +490,14 @@ rota('esmalte', async (app, id) => {
   const pecas = (await db.listar('pecas')).filter(p => p.esmalteId === id);
   app.innerHTML = `<div class="amostra" style="height:180px;border-radius:16px;background:${esc(e.cor || '#ccc')} ${e.foto ? `url(${e.foto}) center/cover` : ''};margin-bottom:12px"></div>
     <div class="linha"><h1 style="margin:0">${esc(e.nome)}</h1><a class="btn sec peq" href="#/editar/esmaltes/${e.id}">Editar</a></div>
-    <p class="mudo">${esc([e.codigo, e.marca, e.acabamento, e.temperatura && e.temperatura + ' °C', e.camadas && e.camadas + ' camadas', e.escorre && 'escorrimento ' + e.escorre.toLowerCase()].filter(Boolean).join(' · '))}</p>
+    <p class="mudo">${esc([e.codigo, e.marca, e.acabamento, e.temperatura && (/°C/.test(e.temperatura) ? e.temperatura : e.temperatura + ' °C'), e.camadas && e.camadas + ' camadas'].filter(Boolean).join(' · '))}</p>
+    <div class="grade" style="margin-bottom:10px"><div class="kpi"><b>${esc(e.reativo || '—')}</b><span>reativo</span></div><div class="kpi"><b>${esc(e.escorre || '—')}</b><span>escorre</span></div></div>
     <div class="grade"><div class="kpi"><b>${num(e.estoqueG, 0)} g</b><span>em estoque</span></div><div class="kpi"><b>${reais(e.custoG)}</b><span>por grama</span></div><div class="kpi"><b>${pecas.length}</b><span>peças com ele</span></div></div>
     ${e.receita ? `<div class="secao">Receita / lote</div><div class="cartao" style="white-space:pre-wrap">${esc(e.receita)}</div>` : ''}
     ${e.obs ? `<div class="secao">Testes</div><div class="cartao" style="white-space:pre-wrap">${esc(e.obs)}</div>` : ''}
-    ${e.escorre === 'Alto' ? '<div class="regra">Escorrimento alto: use pé limpo de esmalte e uma bolachinha de proteção. Patamar longo ou pico alto aumentam o escorrimento.</div>' : ''}
+    ${escorreRisco(e) ? `<div class="regra" style="margin-top:10px">${e.escorre === 'Sim' ? 'Escorre na queima' : 'Pode escorrer (fluidez)'}: deixe uma margem sem esmalte perto do pé e use bolachinha de proteção. Patamar longo ou pico alto aumentam o escorrimento.</div>` : ''}
+    ${['Sim', 'Semi'].includes(e.reativo) ? '<div class="regra" style="margin-top:10px">Reativo: cada peça sai diferente. A espessura da camada e o resfriamento mudam bastante o efeito.</div>' : ''}
+    ${/mista/i.test(e.temperatura || '') ? '<p class="mudo">Temperatura mista: funciona de ~980–1000 °C até 1240 °C.</p>' : ''}
     <div class="secao">Usar do estoque</div><div class="linha"><input id="uso" inputmode="decimal" placeholder="gramas usadas"><button class="btn" id="baixa">Dar baixa</button></div>`;
   $('#baixa').onclick = async () => { const g = n($('#uso').value); if (!g) return; e.estoqueG = n(e.estoqueG) - g; await db.salvar('esmaltes', e); toast(`Baixa de ${num(g, 0)} g`); render(); };
 });
@@ -542,27 +573,39 @@ rota('ajustes', async app => {
   app.innerHTML = `<h1>Ajustes</h1><form id="aj" class="cartao">${campos.map(([k, l]) => `<div class="campo"><label>${l}</label><input name="${k}" inputmode="decimal" value="${num(cf[k], 2)}"></div>`).join('')}<button class="btn arg">Salvar ajustes</button></form>
     <div class="secao">Backup</div><div class="cartao"><p class="mudo" style="margin-top:0">Os dados ficam só neste aparelho. Baixe um backup e guarde no Drive ou mande para você mesma.</p>
     <div class="btns"><button class="btn" id="exp">Baixar backup</button><label class="btn sec" style="margin:0">Restaurar backup<input type="file" accept=".json,application/json" id="imp" hidden></label></div></div>
+    <div class="secao">Catálogo de esmaltes</div><div class="cartao"><p class="mudo" style="margin-top:0">Carrega os 26 esmaltes do catálogo. As fotos dos fornecedores vêm num arquivo à parte (catalogo-fotos-talie.json), que não fica no site público.</p>
+    <div class="btns"><button class="btn sec" id="cat2">Carregar catálogo</button><label class="btn sec" style="margin:0">Importar fotos do catálogo<input type="file" accept=".json,application/json" id="impfotos" hidden></label></div></div>
     <div class="secao">Começar com exemplos</div><div class="cartao"><p class="mudo" style="margin-top:0">Coloca algumas peças, esmaltes e uma fornada de exemplo para ver o app funcionando. Dá para apagar depois.</p><button class="btn sec" id="exemplo">Carregar exemplos</button></div>
     <p class="mudo">taliê. cerâmica · app pessoal · versão 0.1</p>`;
   $('#aj').onsubmit = async e => { e.preventDefault(); const o = {}; for (const [k] of campos) o[k] = n(e.target[k].value); await db.cfg('ateliê', o); toast('Ajustes salvos'); };
   $('#exp').onclick = async () => { const o = await db.exportar(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o)], { type: 'application/json' })); a.download = `talie-backup-${hoje()}.json`; a.click(); };
   $('#imp').onchange = async e => { try { const o = JSON.parse(await e.target.files[0].text()); if (!confirm('Substituir os dados atuais pelo backup?')) return; await db.importar(o); toast('Backup restaurado'); } catch (err) { toast(err.message); } };
+  $('#cat2').onclick = async () => { const nv = await carregarCatalogo(); toast(`Catálogo carregado (${nv} novos)`); };
+  $('#impfotos').onchange = async e => {
+    try {
+      const o = JSON.parse(await e.target.files[0].text()); if (o.app !== 'talie-catalogo') throw new Error('Arquivo não é o catálogo de fotos');
+      await carregarCatalogo(); const es = await db.listar('esmaltes'); let k = 0;
+      for (const x of es) { const f = o.fotos[(x.codigo || '').replace(/\s/g, '')]; if (f) { x.foto = f; await db.salvar('esmaltes', x); k++; } }
+      toast(`${k} fotos colocadas`);
+    } catch (err) { toast(err.message); }
+  };
   $('#exemplo').onclick = async () => { await exemplos(); toast('Exemplos carregados'); location.hash = '#/'; };
 });
 
 async function exemplos() {
-  const e1 = await db.salvar('esmaltes', { nome: 'Névoa', codigo: 'T1', marca: 'Oxid', cor: '#C9D3D0', acabamento: 'Acetinado', temperatura: '1220–1240', camadas: '3 a 4', custoG: 0.14, estoqueG: 800, minimoG: 300, escorre: 'Baixo', receita: '', obs: '3 camadas no pincel ficou perfeito na queima de 1195 °C com 20 min.' });
-  const e2 = await db.salvar('esmaltes', { nome: 'Vermelho Reativo', codigo: 'OX 35-C', marca: 'Oxid', cor: '#9E3B2A', acabamento: 'Reativo', temperatura: '1220–1240', camadas: '3 a 4', custoG: 0.18, estoqueG: 250, minimoG: 300, escorre: 'Médio' });
-  await db.salvar('esmaltes', { nome: 'Opala Violeta', codigo: 'OX 118', marca: 'Oxid', cor: '#6E5B86', acabamento: 'Cristalino', temperatura: '1220–1240', custoG: 0.22, estoqueG: 500, minimoG: 200, escorre: 'Alto', obs: 'Resfriar a 60 °C/h de 1220 a 1000 °C favorece os cristais.' });
+  await carregarCatalogo();
+  const es = await db.listar('esmaltes'); const cod = c => es.find(x => x.codigo === c);
+  const e1 = cod('AT 724'), e2 = cod('OX 35-C');
+  for (const [c, custo, est, min] of [['AT 724', 0.16, 800, 300], ['OX 35-C', 0.18, 250, 300], ['621', 0.10, 1200, 400]]) { const x = cod(c); Object.assign(x, { custoG: custo, estoqueG: est, minimoG: min }); await db.salvar('esmaltes', x); }
   const mk = (nome, etapa, extra) => db.salvar('pecas', { nome, etapa, tamanho: 'M', quantidade: 1, massa: 'Oxid Stone Beige', argilaG: 550, esmalteG: 70, area: 120, horas: 1.5, historico: [{ etapa, data: new Date().toISOString() }], ...extra });
-  const p1 = await mk('Caneca Névoa', 'Esmaltação', { esmalteId: e1.id, preco: 95 });
+  const p1 = await mk('Caneca Curacau', 'Esmaltação', { esmalteId: e1.id, preco: 95 });
   const p2 = await mk('Bowl grande', 'Biscoito', { tamanho: 'G', argilaG: 1100, area: 380, esmalteId: e2.id, horas: 2.5 });
   await mk('Prato de sobremesa', 'Modelagem', { tamanho: 'P', argilaG: 400, area: 250 });
   await mk('Vaso torneado', 'Pronta', { esmalteId: e2.id, preco: 160, tamanho: 'G', area: 200 });
   await db.salvar('fornadas', { nome: 'Biscoito de exemplo', tipo: 'biscoito', data: hoje(), status: 'concluída', programa: PROGRAMAS_PADRAO[1], custo: 58.4, pecas: [{ id: p1.id, area: 120 }, { id: p2.id, area: 380 }], coneAlvo: '06', coneReal: '06', obs: 'Exemplo.' });
   await db.salvar('materiais', { nome: 'Stone Beige 10 kg', tipo: 'Argila', unidade: 'kg', qtd: 6, minimo: 10, custo: 18, fornecedor: 'Oxid' });
   await db.salvar('clientes', { nome: 'Cliente exemplo', telefone: '', tipo: 'Cliente' });
-  await db.salvar('encomendas', { titulo: '6 canecas Névoa', cliente: 'Cliente exemplo', status: 'Em produção', prazo: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), valor: 540, sinal: 270 });
+  await db.salvar('encomendas', { titulo: '6 canecas Curacau', cliente: 'Cliente exemplo', status: 'Em produção', prazo: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), valor: 540, sinal: 270 });
   await db.salvar('lancamentos', { tipo: 'Entrada', data: hoje(), descricao: 'Sinal 6 canecas', valor: 270, categoria: 'Encomenda', pago: 'Pago' });
   await db.salvar('lancamentos', { tipo: 'Saída', data: hoje(), descricao: 'Argila Stone Beige', valor: 180, categoria: 'Material', pago: 'Pago' });
 }
