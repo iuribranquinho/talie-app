@@ -11,6 +11,8 @@ const ouvintes = new Set();
 export const aoMudar = fn => ouvintes.add(fn);
 const avisa = (col, obj, acao) => ouvintes.forEach(f => { try { f(col, obj, acao); } catch {} });
 
+// abre todas as coleções de uma vez depois do login (em paralelo)
+export const preparar = () => nuvem() ? cloud.preparar(COLECOES) : Promise.resolve();
 export const listar = col => nuvem() ? cloud.listar(col) : local.listar(col);
 export const pegar = (col, id) => nuvem() ? cloud.pegar(col, id) : local.pegar(col, id);
 export async function salvar(col, obj) {
@@ -19,15 +21,13 @@ export async function salvar(col, obj) {
   if (!obj.criado) obj.criado = new Date().toISOString();
   obj.atualizado = new Date().toISOString();
   // grava no cache local na hora (funciona offline); a sincronização segue em segundo plano
-  const p = cloud.gravar(col, obj); p.catch(e => console.warn('sync', e));
-  await Promise.race([p, new Promise(r => setTimeout(r, 1500))]);
+  cloud.gravar(col, obj).catch(e => console.warn('sync', e));
   avisa(col, obj, 'salvar');
   return obj;
 }
 export async function apagar(col, id) {
   if (!nuvem()) { await local.apagar(col, id); avisa(col, { id }, 'apagar'); return; }
-  const p = cloud.remover(col, id); p.catch(e => console.warn('sync', e));
-  await Promise.race([p, new Promise(r => setTimeout(r, 1500))]); avisa(col, { id }, 'apagar');
+  cloud.remover(col, id).catch(e => console.warn('sync', e)); avisa(col, { id }, 'apagar');
 }
 export async function cfg(chave, valor) {
   if (valor === undefined) { const r = await pegar('config', chave); return r ? r.v : undefined; }

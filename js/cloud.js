@@ -25,6 +25,7 @@ export function observar(fn) {
   iniciar();
   fb.getRedirectResult(auth).catch(e => console.warn('google', e));
   fb.onAuthStateChanged(auth, async u => {
+    if (usuario?.uid !== u?.uid) fecharTudo();
     usuario = u; perfil = null;
     if (!u) return fn('sem-login');
     perfil = await lerPerfil(u.uid);
@@ -80,10 +81,29 @@ export const recusar = uid => fb.deleteDoc(fb.doc(fs, 'usuarios', uid));
 // ----- dados do usuário logado -----
 const col = c => fb.collection(fs, 'dados', usuario.uid, c);
 const limpa = o => JSON.parse(JSON.stringify(o));
-export async function listar(c) { const s = await fb.getDocs(col(c)); return s.docs.map(d => d.data()); }
-export async function pegar(c, id) { const s = await fb.getDoc(fb.doc(col(c), id)); return s.exists() ? s.data() : undefined; }
-export async function gravar(c, obj) { await fb.setDoc(fb.doc(col(c), obj.id), limpa(obj)); }
-export async function remover(c, id) { await fb.deleteDoc(fb.doc(col(c), id)); }
+// cópia em memória de cada coleção, mantida em dia pelo Firestore (onSnapshot):
+// as telas leem na hora, sem esperar a internet, e mudanças de outro aparelho chegam sozinhas.
+const MEM = new Map(); // col -> { mapa: Map(id -> obj), pronto: Promise, parar }
+let aoMudarRemoto = () => {};
+export const quandoMudarRemoto = fn => { aoMudarRemoto = fn; };
+function abrir(c) {
+  let m = MEM.get(c); if (m) return m;
+  m = { mapa: new Map() };
+  m.pronto = new Promise(ok => {
+    let primeira = true;
+    m.parar = fb.onSnapshot(col(c), snap => {
+      const novo = new Map(); snap.docs.forEach(d => novo.set(d.id, d.data())); m.mapa = novo;
+      if (primeira) { primeira = false; ok(); } else if (!snap.metadata.hasPendingWrites) aoMudarRemoto(c);
+    }, e => { console.warn('snapshot', c, e); ok(); });
+  });
+  MEM.set(c, m); return m;
+}
+export function preparar(cols) { cols.forEach(abrir); return Promise.all(cols.map(c => MEM.get(c).pronto)); }
+export function fecharTudo() { MEM.forEach(m => m.parar?.()); MEM.clear(); }
+export async function listar(c) { const m = abrir(c); await m.pronto; return [...m.mapa.values()].map(o => structuredClone(o)); }
+export async function pegar(c, id) { const m = abrir(c); await m.pronto; const o = m.mapa.get(id); return o ? structuredClone(o) : undefined; }
+export function gravar(c, obj) { const o = limpa(obj); abrir(c).mapa.set(o.id, o); return fb.setDoc(fb.doc(col(c), o.id), o); }
+export function remover(c, id) { abrir(c).mapa.delete(id); return fb.deleteDoc(fb.doc(col(c), id)); }
 export async function limparColecao(c) {
   const s = await fb.getDocs(col(c)); let b = fb.writeBatch(fs), n = 0;
   for (const d of s.docs) { b.delete(d.ref); if (++n % 400 === 0) { await b.commit(); b = fb.writeBatch(fs); } }

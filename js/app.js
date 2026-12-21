@@ -738,6 +738,8 @@ function telaVerificarEmail() {
   $('#sair').onclick = () => cloud.sair();
 }
 async function posLogin() {
+  $('#app').innerHTML = '<div class="vazio">Abrindo o ateliê…</div>';
+  await db.preparar();
   LIBERADO = true; document.body.classList.remove('sem-login');
   // dados que estavam só neste aparelho (antes do login)
   if (cloud.ativo && !(await db.cfg('locaisVerificados'))) {
@@ -768,6 +770,13 @@ rota('aprovar', async app => {
   $$('[data-nao]', app).forEach(b => b.onclick = async () => { if (confirm('Recusar este cadastro?')) { await cloud.recusar(b.dataset.nao); render(); } });
   $$('[data-tirar]', app).forEach(b => b.onclick = async () => { if (confirm('Tirar o acesso desta pessoa?')) { await cloud.aprovar(b.dataset.tirar, false); render(); } });
 });
+
+// mudança feita em outro aparelho: atualiza as telas de lista (não mexe em formulário aberto)
+let tRemoto; cloud.quandoMudarRemoto(() => { clearTimeout(tRemoto); tRemoto = setTimeout(() => {
+  const a = (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) || '';
+  const foco = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (LIBERADO && !foco && ['', 'pecas', 'fornadas', 'encomendas', 'clientes', 'estoque', 'financeiro', 'esmaltes', 'aprovar'].includes(a)) render();
+}, 500); });
 
 // ---------- iniciar ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
