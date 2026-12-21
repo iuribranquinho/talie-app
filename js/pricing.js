@@ -107,12 +107,19 @@ export function explicar(r, nome) {
   return L.join('\n');
 }
 
-// custo da queima por cm² de placa: usa a média das fornadas reais quando existem
+// custo de energia de uma queima: potência × horas × % de uso × tarifa
+export const QUEIMA_PADRAO = { potenciaKw: 3.5, tarifaKwh: 0.95, usoPct: 60, tempoBiscoito: 9, tempoEsmalte: 8 };
+export function custoQueima(cfg, tipo) {
+  const c = { ...QUEIMA_PADRAO, ...cfg };
+  const horas = +(tipo === 'biscoito' ? c.tempoBiscoito : c.tempoEsmalte) || 0;
+  return (+c.potenciaKw) * horas * (+c.usoPct / 100) * (+c.tarifaKwh);
+}
+// custo da queima por cm² de placa: usa a média das fornadas com custo informado à mão, senão a conta de energia
 export function custoFornoPorCm2(fornadas, cfg) {
   const area = +cfg.areaPlaca || 1600;
-  const med = tipo => { const fs = fornadas.filter(f => f.tipo === tipo && +f.custo > 0); return fs.length ? fs.reduce((s, f) => s + +f.custo, 0) / fs.length : null; };
+  const med = tipo => { const fs = fornadas.filter(f => f.tipo === tipo && +f.custo > 0 && f.custoManual); return fs.length ? fs.reduce((s, f) => s + +f.custo, 0) / fs.length : null; };
   const b = med('biscoito'), e = med('esmalte');
-  return { biscoitoCm2: (b ?? +cfg.custoBiscoito) / area, esmalteCm2: (e ?? +cfg.custoEsmalte) / area, real: { biscoito: b != null, esmalte: e != null } };
+  return { biscoitoCm2: (b ?? custoQueima(cfg, 'biscoito')) / area, esmalteCm2: (e ?? custoQueima(cfg, 'esmalte')) / area, real: { biscoito: b != null, esmalte: e != null } };
 }
 
 // lê "caneca 8x9", "bowl 15 cm de diâmetro e 7 de altura, 1h20"

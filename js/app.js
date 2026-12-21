@@ -2,13 +2,18 @@ import * as db from './db.js';
 import * as brasa from './agent.js';
 import { analisar, textoAnalise, PROGRAMAS_PADRAO, curvaTeorica, hhmm } from './firing.js';
 import { CATALOGO } from './catalogo.js';
-import { TIPOS, ETAPAS_TEMPO, FONTES, precificar, explicar, custoFornoPorCm2 } from './pricing.js';
+import { TIPOS, ETAPAS_TEMPO, FONTES, precificar, explicar, custoFornoPorCm2, custoQueima } from './pricing.js';
 
 // ---------- utilidades ----------
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const n = v => { const x = parseFloat(String(v ?? '').replace(',', '.')); return isFinite(x) ? x : 0; };
+const n = v => {
+  let t = String(v ?? '').trim().replace(/\s|R\$/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); // 1.600,50
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ''); // 1.600
+  const x = parseFloat(t); return isFinite(x) ? x : 0;
+};
 const reais = v => (+v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = (v, d = 1) => (+v || 0).toLocaleString('pt-BR', { maximumFractionDigits: d });
 const dataBR = s => s ? new Date(s.length === 10 ? s + 'T12:00' : s).toLocaleDateString('pt-BR') : '';
@@ -18,7 +23,7 @@ const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|\s)_(.
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 2200); }
 
 export const ETAPAS = ['Modelagem', 'Secagem', 'Biscoito', 'Esmaltação', 'Queima de esmalte', 'Pronta', 'Vendida'];
-const CONFIG_PADRAO = { valorHora: 30, argilaKg: 18, margem: 55, tarifaKwh: 0.95, potenciaKw: 3.5, areaPlaca: 1600, custoBiscoito: 60, custoEsmalte: 90, custosFixosMes: 300, pecasMes: 60, perdaPct: 10, embalagem: 5, taxaPct: 0 };
+const CONFIG_PADRAO = { valorHora: 30, argilaKg: 18, margem: 55, tarifaKwh: 0.95, potenciaKw: 3.5, usoPct: 60, tempoBiscoito: 9, tempoEsmalte: 8, areaPlaca: 1600, custosFixosMes: 300, pecasMes: 60, perdaPct: 10, embalagem: 5, taxaPct: 0 };
 async function config() { return { ...CONFIG_PADRAO, ...(await db.cfg('ateliê') || {}) }; }
 
 // foto -> JPEG reduzido
@@ -256,7 +261,7 @@ async function custoPeca(p, cf) {
   const todas = await db.listar('fornadas'); const pecas = await db.listar('pecas');
   const fornadas = todas.filter(f => (f.pecas || []).some(x => x.id === p.id));
   let fornoValor = null;
-  if (fornadas.length) { fornoValor = 0; for (const f of fornadas) fornoValor += rateioFornada(f, pecas).find(x => x.id === p.id)?.valor || 0; }
+  if (fornadas.length) { fornoValor = 0; for (const f of fornadas) fornoValor += rateioFornada(f, pecas, cf).find(x => x.id === p.id)?.valor || 0; }
   const fi = p.ficha || {}; const tipo = fi.tipo || 'outro'; const T = TIPOS[tipo];
   const tempos = { ...(fi.tempos || T.t) };
   if (p.horas && !fi.tempos) { const s = Object.values(tempos).reduce((a, b) => a + b, 0); for (const k in tempos) tempos[k] = tempos[k] * p.horas * 60 / s; }
@@ -298,16 +303,18 @@ rota('peca', async (app, id) => {
 });
 
 // ---------- FORNADAS ----------
-function rateioFornada(f, pecas) {
+function rateioFornada(f, pecas, cf) {
+  const total = f.custoManual || !cf ? n(f.custo) : custoQueima(cf, f.tipo);
   const itens = (f.pecas || []).map(x => ({ ...x, p: pecas.find(p => p.id === x.id) })).filter(x => x.p);
-  const vals = ratear(n(f.custo), itens.map(x => n(x.area) || n(x.p.area) || 100));
+  const vals = ratear(total, itens.map(x => n(x.area) || n(x.p.area) || 100));
   return itens.map((x, i) => ({ id: x.id, nome: x.p.nome, area: n(x.area) || n(x.p.area) || 100, valor: vals[i] }));
 }
 rota('fornadas', async app => {
   const fs = (await db.listar('fornadas')).sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+  const cf = await config();
   app.innerHTML = `<h1>Fornadas</h1><p class="mudo" style="margin-top:-4px">Caderno de queima: uma linha por fornada.</p>
     ${fs.length ? `<div class="cartao"><ul class="lista">${fs.map(f => `<li><a href="#/fornada/${f.id}"><div class="linha"><b>${esc(f.nome || 'Fornada')}</b><span class="tag ${f.status === 'queimando' ? 'fogo' : f.status === 'concluída' ? 'ok' : ''}">${esc(f.status || 'planejada')}</span></div>
-      <span class="mudo">${dataBR(f.data)} · ${esc(f.tipo || '')} · ${esc(brasa.programaDaFornada(f)?.nome || '')} · ${(f.pecas || []).length} peças · ${reais(f.custo)}</span></a></li>`).join('')}</ul></div>`
+      <span class="mudo">${dataBR(f.data)} · ${esc(f.tipo || '')} · ${esc(brasa.programaDaFornada(f)?.nome || '')} · ${(f.pecas || []).length} peças · ${reais(f.custoManual ? f.custo : custoQueima(cf, f.tipo))}</span></a></li>`).join('')}</ul></div>`
     : '<div class="vazio"><span class="ic">🔥</span>Nenhuma fornada ainda.<br>Crie uma para registrar a carga, o custo e acompanhar a queima.</div>'}`;
   fab('#/fornada/nova');
 });
@@ -316,9 +323,9 @@ rota('fornada', async (app, id) => {
   let f = id === 'nova' ? { nome: 'Fornada ' + new Date().toLocaleDateString('pt-BR'), tipo: 'biscoito', data: hoje(), status: 'planejada', programa: PROGRAMAS_PADRAO[1], pecas: [], custo: '' } : await db.pegar('fornadas', id);
   if (!f) { app.innerHTML = '<div class="vazio">Fornada não encontrada.</div>'; return; }
   const prog = brasa.programaDaFornada(f);
-  const horas = (curvaTeorica(prog, 0, 25).at(-1).t) / 60;
-  const estimado = n(cf.potenciaKw) * horas * 0.6 * n(cf.tarifaKwh);
-  const rat = rateioFornada(f, pecas);
+  const horas = n(f.tipo === 'biscoito' ? cf.tempoBiscoito : cf.tempoEsmalte) || (curvaTeorica(prog, 0, 25).at(-1).t) / 60;
+  const estimado = custoQueima({ ...cf, tempoBiscoito: horas, tempoEsmalte: horas }, f.tipo);
+  const rat = rateioFornada(f, pecas, cf);
   const areaUsada = rat.reduce((s, x) => s + x.area, 0);
   const etapaAlvo = f.tipo === 'biscoito' ? 'Biscoito' : 'Queima de esmalte';
   const candidatas = pecas.filter(p => !(f.pecas || []).some(x => x.id === p.id) && ['Secagem', 'Biscoito', 'Esmaltação', 'Queima de esmalte'].includes(p.etapa));
@@ -332,9 +339,9 @@ rota('fornada', async (app, id) => {
     <div class="campo"><label>Programa do controlador</label><select name="programa">${PROGRAMAS_PADRAO.map(p => `<option value="${p.id}" ${prog.id === p.id ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}<option value="custom" ${prog.id === 'custom' ? 'selected' : ''}>Personalizado…</option></select></div>
     <div id="custom" ${prog.id === 'custom' ? '' : 'hidden'} class="cartao"><label>Segmentos: rampa °C/h, alvo °C, patamar min (um por linha)</label>
       <textarea name="segs" placeholder="150, 1195, 20">${prog.id === 'custom' ? prog.segmentos.map(s => `${s.rate}, ${s.alvo}, ${s.patamar}`).join('\n') : ''}</textarea></div>
-    <div class="duas"><div class="campo"><label>Custo da fornada (R$)</label><input name="custo" inputmode="decimal" value="${esc(f.custo)}" placeholder="estimado ${num(estimado, 2)}"></div>
+    <div class="duas"><div class="campo"><label>Custo da fornada (R$)</label><input name="custo" inputmode="decimal" value="${f.custoManual ? esc(f.custo) : ''}" placeholder="estimado ${num(estimado, 2)}"></div>
       <div class="campo"><label>Status</label><select name="status">${['planejada', 'queimando', 'concluída'].map(s => `<option ${f.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
-    <p class="mudo" style="margin-top:-6px">Estimativa de energia: ${num(cf.potenciaKw)} kW × ${num(horas)} h × 60% × ${reais(cf.tarifaKwh)}/kWh ≈ ${reais(estimado)}.</p>
+    <p class="mudo" style="margin-top:-6px">Estimativa de energia: ${num(cf.potenciaKw)} kW × ${num(horas)} h × ${num(cf.usoPct)}% × ${reais(cf.tarifaKwh)}/kWh ≈ ${reais(estimado)}. Deixe em branco para usar essa conta; preencha só se souber o custo real (ex.: pelo medidor).</p>
     <div class="tres"><div class="campo"><label>Cone alvo</label><input name="coneAlvo" value="${esc(f.coneAlvo || '')}"></div><div class="campo"><label>Cone real</label><input name="coneReal" value="${esc(f.coneReal || '')}"></div><div class="campo"><label>Pico real °C</label><input name="picoReal" inputmode="decimal" value="${esc(f.picoReal || '')}"></div></div>
     <div class="campo"><label>Foto da carga</label><input type="file" accept="image/*" data-foto="foto"><input type="hidden" name="foto" value="${esc(f.foto || '')}">${f.foto ? `<img class="foto-prev" src="${f.foto}">` : ''}</div>
     <div class="campo"><label>Observações / resultado</label><textarea name="obs">${esc(f.obs || '')}</textarea></div>
@@ -361,7 +368,7 @@ rota('fornada', async (app, id) => {
   fm.onsubmit = async ev => {
     ev.preventDefault(); const fd = new FormData(fm);
     for (const k of ['nome', 'tipo', 'data', 'status', 'coneAlvo', 'coneReal', 'obs', 'foto']) f[k] = fd.get(k);
-    f.picoReal = fd.get('picoReal'); f.custo = fd.get('custo') === '' ? Math.round(estimado * 100) / 100 : n(fd.get('custo'));
+    f.picoReal = fd.get('picoReal'); f.custoManual = fd.get('custo') !== '' && n(fd.get('custo')) !== Math.round(estimado * 100) / 100; f.custo = f.custoManual ? n(fd.get('custo')) : Math.round(estimado * 100) / 100;
     if (fd.get('programa') === 'custom') {
       const segs = String(fd.get('segs')).split('\n').map(l => l.split(/[;,\s]+/).map(n)).filter(a => a.length >= 2 && a[0] > 0).map(([rate, alvo, patamar = 0]) => ({ rate, alvo, patamar }));
       if (!segs.length) { toast('Informe ao menos um segmento'); return; }
@@ -606,7 +613,7 @@ rota('calculadora', async (app, pecaId) => {
       <div style="position:relative;height:30px;background:#EEE6DA;border-radius:8px"><div style="position:absolute;left:${pos(lo)}%;width:${pos(hi) - pos(lo)}%;top:0;bottom:0;background:#E2ECE4;border-radius:8px"></div>
         <div title="pelo custo" style="position:absolute;left:${pos(r.precoCusto)}%;top:-3px;bottom:-3px;width:3px;background:var(--argila)"></div><div title="sugerido" style="position:absolute;left:${pos(r.recomendado)}%;top:-3px;bottom:-3px;width:3px;background:var(--tinta)"></div></div>
       <div class="linha mudo" style="font-size:.75rem;margin-top:4px"><span>${reais(lo)}</span><span><b style="color:var(--argila)">|</b> pelo custo · <b>|</b> sugerido</span><span>${reais(hi)}</span></div>
-      <div class="msg ela" style="max-width:100%;margin-top:14px">${md(explicar(r, p.nome))}${p.custoGInformado ? '' : '\n\n<i>Esmalte sem custo cadastrado: usei R$ 0,15/g. Cadastre o custo real na ficha do esmalte.</i>'}${forno.real.biscoito || forno.real.esmalte ? '' : '\n<i>Queima calculada com os custos médios de Ajustes; quando houver fornadas com custo, uso a média real.</i>'}</div>
+      <div class="msg ela" style="max-width:100%;margin-top:14px">${md(explicar(r, p.nome))}${p.custoGInformado ? '' : '\n\n<i>Esmalte sem custo cadastrado: usei R$ 0,15/g. Cadastre o custo real na ficha do esmalte.</i>'}${forno.real.biscoito || forno.real.esmalte ? '' : '\n<i>Queima calculada pela energia (potência, horas de cada queima e tarifa em Ajustes). Se você informar o custo real de uma fornada, uso a média real.</i>'}</div>
       ${r.mercado.ex.length ? `<details style="margin-top:10px"><summary class="mudo">Referências de mercado (dez/2026)</summary><ul class="lista">${r.mercado.ex.map(([q, v]) => `<li class="linha"><span>${esc(q)}</span><b>${reais(v)}</b></li>`).join('')}</ul><p class="mudo">Fontes: ${FONTES.map(([a, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(a)}</a>`).join(' · ')}</p></details>` : ''}
       <div class="btns"><button class="btn arg" id="salvarp">${peca ? 'Atualizar a peça' : 'Salvar como peça'}</button></div></div>`;
     $('#salvarp').onclick = async () => {
@@ -634,14 +641,17 @@ rota('caderno', async app => {
 // ---------- AJUSTES ----------
 rota('ajustes', async app => {
   const cf = await config();
-  const campos = [['valorHora', 'Valor da sua hora (R$)'], ['margem', 'Margem padrão (%)'], ['argilaKg', 'Argila padrão (R$/kg)'], ['tarifaKwh', 'Tarifa de energia (R$/kWh)'], ['potenciaKw', 'Potência do forno (kW)'], ['areaPlaca', 'Área útil das placas (cm²)'], ['custoBiscoito', 'Custo médio da fornada de biscoito (R$)'], ['custoEsmalte', 'Custo médio da fornada de esmalte (R$)'], ['custosFixosMes', 'Custos fixos do ateliê por mês (R$): aluguel, internet, ferramentas'], ['pecasMes', 'Peças feitas por mês (média)'], ['perdaPct', 'Perdas: % de peças que quebram ou saem com defeito'], ['embalagem', 'Embalagem por peça (R$)'], ['taxaPct', 'Taxa de venda padrão (%)']];
-  app.innerHTML = `<h1>Ajustes</h1><form id="aj" class="cartao">${campos.map(([k, l]) => `<div class="campo"><label>${l}</label><input name="${k}" inputmode="decimal" value="${num(cf[k], 2)}"></div>`).join('')}<button class="btn arg">Salvar ajustes</button></form>
+  const campos = [['valorHora', 'Valor da sua hora (R$)'], ['margem', 'Margem padrão (%)'], ['argilaKg', 'Argila padrão (R$/kg)'], ['tarifaKwh', 'Tarifa de energia (R$/kWh)'], ['potenciaKw', 'Potência do forno (kW)'], ['usoPct', 'Uso médio da potência durante a queima (%)'], ['tempoBiscoito', 'Duração da queima de biscoito (horas)'], ['tempoEsmalte', 'Duração da queima de esmalte (horas)'], ['areaPlaca', 'Área útil das placas (cm²)'], ['custosFixosMes', 'Custos fixos do ateliê por mês (R$): aluguel, internet, ferramentas'], ['pecasMes', 'Peças feitas por mês (média)'], ['perdaPct', 'Perdas: % de peças que quebram ou saem com defeito'], ['embalagem', 'Embalagem por peça (R$)'], ['taxaPct', 'Taxa de venda padrão (%)']];
+  app.innerHTML = `<h1>Ajustes</h1><form id="aj" class="cartao">${campos.map(([k, l]) => `<div class="campo"><label>${l}</label><input name="${k}" inputmode="decimal" value="${String(+cf[k] || 0).replace('.', ',')}"></div>${k === 'tempoEsmalte' ? '<div class="regra" id="custoq" style="margin:-2px 0 14px"></div>' : ''}`).join('')}<button class="btn arg">Salvar ajustes</button></form>
     <div class="secao">Backup</div><div class="cartao"><p class="mudo" style="margin-top:0">Os dados ficam só neste aparelho. Baixe um backup e guarde no Drive ou mande para você mesma.</p>
     <div class="btns"><button class="btn" id="exp">Baixar backup</button><label class="btn sec" style="margin:0">Restaurar backup<input type="file" accept=".json,application/json" id="imp" hidden></label></div></div>
     <div class="secao">Catálogo de esmaltes</div><div class="cartao"><p class="mudo" style="margin-top:0">Carrega (ou atualiza) os 26 esmaltes do catálogo, com a foto real de cada um. Não apaga custo, estoque nem anotações.</p>
     <div class="btns"><button class="btn sec" id="cat2">Carregar / atualizar catálogo</button></div></div>
     <div class="secao">Começar com exemplos</div><div class="cartao"><p class="mudo" style="margin-top:0">Coloca algumas peças, esmaltes e uma fornada de exemplo para ver o app funcionando. Dá para apagar depois.</p><button class="btn sec" id="exemplo">Carregar exemplos</button></div>
     <p class="mudo">taliê. cerâmica · app pessoal · versão 0.1</p>`;
+  const mostraQueima = () => { const o = {}; for (const [k] of campos) o[k] = n($('#aj')[k].value); const b = custoQueima(o, 'biscoito'), e = custoQueima(o, 'esmalte');
+    $('#custoq').innerHTML = `Cada queima de biscoito custa <b>${reais(b)}</b> e cada queima de esmalte <b>${reais(e)}</b> de energia (potência × horas × uso × tarifa). A Ceres divide esse valor pela área que cada peça ocupa na placa.`; };
+  $('#aj').oninput = mostraQueima; mostraQueima();
   $('#aj').onsubmit = async e => { e.preventDefault(); const o = {}; for (const [k] of campos) o[k] = n(e.target[k].value); await db.cfg('ateliê', o); toast('Ajustes salvos'); };
   $('#exp').onclick = async () => { const o = await db.exportar(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o)], { type: 'application/json' })); a.download = `talie-backup-${hoje()}.json`; a.click(); };
   $('#imp').onchange = async e => { try { const o = JSON.parse(await e.target.files[0].text()); if (!confirm('Substituir os dados atuais pelo backup?')) return; await db.importar(o); toast('Backup restaurado'); } catch (err) { toast(err.message); } };
@@ -668,6 +678,8 @@ async function exemplos() {
 }
 
 // ---------- iniciar ----------
+// corrige área da placa salva como "1,6" por causa do separador de milhar (versões até 21/12)
+(async () => { const c = await db.cfg('ateliê'); if (c && +c.areaPlaca > 0 && +c.areaPlaca < 50) { c.areaPlaca = Math.round(c.areaPlaca * 1000); await db.cfg('ateliê', c); } })();
 // atualiza o catálogo de quem já tinha carregado a versão sem fotos
 (async () => { if ((await db.cfg('catalogoVersao') || 0) < 2) { if ((await db.listar('esmaltes')).some(e => e.catalogo)) await carregarCatalogo(); await db.cfg('catalogoVersao', 2); if (location.hash.startsWith('#/esmalte')) render(); } })();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

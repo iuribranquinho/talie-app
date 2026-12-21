@@ -6,7 +6,7 @@
 import { KB } from './kb.js';
 import { lerMensagem, analisar, textoAnalise, PROGRAMAS_PADRAO } from './firing.js';
 import * as db from './db.js';
-import { lerPedido, precificar, explicar, custoFornoPorCm2, TIPOS } from './pricing.js';
+import { lerPedido, precificar, explicar, custoFornoPorCm2, TIPOS, QUEIMA_PADRAO } from './pricing.js';
 
 const fold = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const STOP = new Set('a o as os de da do das dos e em um uma uns umas que qual quais por para pra com sem no na nos nas ao aos se eu voce meu minha minhas meus isso esse essa este esta como quando onde porque por que qual e é ser foi tem ter ja mais muito pode posso devo fazer faz the'.split(' '));
@@ -178,7 +178,7 @@ export async function responder(texto, { usarIA = false } = {}) {
     if (!ped) return { texto: 'Me diga o tipo de peça e as medidas, por exemplo **"quanto cobrar numa caneca 8x9"** ou **"preço de um bowl 15x7, 1h20 de trabalho"** (diâmetro × altura em cm). Ou abra a tela completa.', acao: 'calculadora', acaoRotulo: 'abrir a precificação' };
     const T = TIPOS[ped.tipo];
     const usouPadrao = !ped.d; if (!ped.d) { ped.d = T.med.d; ped.h = T.med.h; } if (!ped.h) ped.h = T.med.h;
-    const cfg = { valorHora: 30, argilaKg: 18, margem: 55, areaPlaca: 1600, custoBiscoito: 60, custoEsmalte: 90, custosFixosMes: 300, pecasMes: 60, perdaPct: 10, embalagem: 5, taxaPct: 0, ...(await db.cfg('ateliê') || {}) };
+    const cfg = { valorHora: 30, argilaKg: 18, margem: 55, areaPlaca: 1600, ...QUEIMA_PADRAO, custosFixosMes: 300, pecasMes: 60, perdaPct: 10, embalagem: 5, taxaPct: 0, ...(await db.cfg('ateliê') || {}) };
     const forno = custoFornoPorCm2(await db.listar('fornadas'), cfg);
     const tempos = { ...T.t }; if (ped.minutosTotal) { const s = Object.values(tempos).reduce((a, b) => a + b, 0); for (const k in tempos) tempos[k] = Math.round(tempos[k] * ped.minutosTotal / s); }
     const r = precificar({ ...ped, tempos, custoG: 0.15 }, cfg, forno);
