@@ -1,4 +1,5 @@
 import * as db from './db.js';
+import * as cloud from './cloud.js';
 import * as brasa from './agent.js';
 import { analisar, textoAnalise, PROGRAMAS_PADRAO, curvaTeorica, hhmm } from './firing.js';
 import { CATALOGO } from './catalogo.js';
@@ -119,6 +120,7 @@ const ESQ = {
 const rotas = {};
 const rota = (p, f) => rotas[p] = f;
 async function render() {
+  if (!LIBERADO) return;
   const h = location.hash.replace(/^#/, '').split('?')[0] || '/';
   const [_, a = '', b = '', c = ''] = h.split('/');
   const app = $('#app'); $('#topo-acao').innerHTML = '';
@@ -193,7 +195,7 @@ rota('', async app => {
     queima = `<a class="cartao link" href="#/fornada/${f.id}" style="border-color:var(--forno)"><div class="linha"><span class="tag fogo">🔥 queimando</span><span class="mudo">${hhmm(a.ult.t, a.ult.t)}</span></div>
       <h2 style="margin:8px 0 2px">${num(a.ult.T, 0)} °C · ${esc(a.fase.nome)}</h2><div class="mudo">${p ? esc(p.rotulo) + ': ' + (p.hora2 ? `${hhmm(p.hora, a.ult.t)}–${hhmm(p.hora2, a.ult.t)}` : hhmm(p.hora, a.ult.t)) : ''}</div></a>`;
   }
-  app.innerHTML = `<h1>${saud}, Talita.</h1><p class="mudo" style="margin-top:-4px">Cada peça conta.</p>
+  app.innerHTML = `<h1>${saud}, ${esc((cloud.ativo && cloud.perfil?.nome ? cloud.perfil.nome : "Talita").split(" ")[0])}.</h1><p class="mudo" style="margin-top:-4px">Cada peça conta.</p>
     ${queima}
     <div class="secao">0 1 · Ateliê agora</div>
     <div class="grade">
@@ -459,6 +461,7 @@ async function painelIA(usarIA) {
 
 // ---------- MAIS ----------
 rota('mais', async app => {
+  let pend = 0; if (cloud.ehAdmin()) { try { pend = (await cloud.listarUsuarios()).filter(u => !u.aprovado).length; } catch {} }
   app.innerHTML = `<h1>Ateliê</h1><div class="menu-mais">
     <a href="#/esmaltes"><span class="i">🎨</span>Esmaltes (catálogo e receitas)</a>
     <a href="#/encomendas"><span class="i">📦</span>Encomendas</a>
@@ -467,8 +470,11 @@ rota('mais', async app => {
     <a href="#/financeiro"><span class="i">💰</span>Financeiro</a>
     <a href="#/calculadora"><span class="i">🧮</span>Precificação (Ceres)</a>
     <a href="#/caderno"><span class="i">📓</span>Caderno de Queima</a>
-    <a href="#/ajustes"><span class="i">⚙️</span>Ajustes e backup</a></div>
-    <p class="mudo" style="margin-top:20px">Tudo fica guardado só neste aparelho. Faça backup de vez em quando em Ajustes.</p>`;
+    <a href="#/ajustes"><span class="i">⚙️</span>Ajustes e backup</a>
+    ${cloud.ehAdmin() ? `<a href="#/aprovar"><span class="i">✅</span>Aprovar usuários${pend ? ` <span class="tag alerta">${pend}</span>` : ''}</a>` : ''}
+    ${cloud.ativo && cloud.usuario ? `<a href="#/" id="sair"><span class="i">🚪</span>Sair <span class="mudo">(${esc(cloud.usuario.email)})</span></a>` : ''}</div>
+    <p class="mudo" style="margin-top:20px">${cloud.ativo ? 'Seus dados ficam na sua conta e aparecem em qualquer aparelho em que você entrar. Funciona offline e sincroniza quando voltar a internet.' : 'Tudo fica guardado só neste aparelho. Faça backup de vez em quando em Ajustes.'}</p>`;
+  const sr = $('#sair'); if (sr) sr.onclick = async e => { e.preventDefault(); if (confirm('Sair da conta neste aparelho?')) await cloud.sair(); };
 });
 
 export async function carregarCatalogo() {
@@ -643,7 +649,7 @@ rota('ajustes', async app => {
   const cf = await config();
   const campos = [['valorHora', 'Valor da sua hora (R$)'], ['margem', 'Margem padrão (%)'], ['argilaKg', 'Argila padrão (R$/kg)'], ['tarifaKwh', 'Tarifa de energia (R$/kWh)'], ['potenciaKw', 'Potência do forno (kW)'], ['usoPct', 'Uso médio da potência durante a queima (%)'], ['tempoBiscoito', 'Duração da queima de biscoito (horas)'], ['tempoEsmalte', 'Duração da queima de esmalte (horas)'], ['areaPlaca', 'Área útil das placas (cm²)'], ['custosFixosMes', 'Custos fixos do ateliê por mês (R$): aluguel, internet, ferramentas'], ['pecasMes', 'Peças feitas por mês (média)'], ['perdaPct', 'Perdas: % de peças que quebram ou saem com defeito'], ['embalagem', 'Embalagem por peça (R$)'], ['taxaPct', 'Taxa de venda padrão (%)']];
   app.innerHTML = `<h1>Ajustes</h1><form id="aj" class="cartao">${campos.map(([k, l]) => `<div class="campo"><label>${l}</label><input name="${k}" inputmode="decimal" value="${String(+cf[k] || 0).replace('.', ',')}"></div>${k === 'tempoEsmalte' ? '<div class="regra" id="custoq" style="margin:-2px 0 14px"></div>' : ''}`).join('')}<button class="btn arg">Salvar ajustes</button></form>
-    <div class="secao">Backup</div><div class="cartao"><p class="mudo" style="margin-top:0">Os dados ficam só neste aparelho. Baixe um backup e guarde no Drive ou mande para você mesma.</p>
+    <div class="secao">Backup</div><div class="cartao"><p class="mudo" style="margin-top:0">${cloud.ativo ? 'Seus dados já ficam na sua conta. Mesmo assim, um backup de vez em quando não faz mal.' : 'Os dados ficam só neste aparelho. Baixe um backup e guarde no Drive ou mande para você mesma.'}</p>
     <div class="btns"><button class="btn" id="exp">Baixar backup</button><label class="btn sec" style="margin:0">Restaurar backup<input type="file" accept=".json,application/json" id="imp" hidden></label></div></div>
     <div class="secao">Catálogo de esmaltes</div><div class="cartao"><p class="mudo" style="margin-top:0">Carrega (ou atualiza) os 26 esmaltes do catálogo, com a foto real de cada um. Não apaga custo, estoque nem anotações.</p>
     <div class="btns"><button class="btn sec" id="cat2">Carregar / atualizar catálogo</button></div></div>
@@ -677,10 +683,98 @@ async function exemplos() {
   await db.salvar('lancamentos', { tipo: 'Saída', data: hoje(), descricao: 'Argila Stone Beige', valor: 180, categoria: 'Material', pago: 'Pago' });
 }
 
+// ---------- LOGIN ----------
+let LIBERADO = !cloud.ativo;
+function telaAcesso(html) {
+  document.body.classList.add('sem-login');
+  $('#voltar').hidden = true; $('#topo-acao').innerHTML = '';
+  document.querySelector('.fab')?.remove(); document.querySelector('.compor')?.remove();
+  $('#app').innerHTML = `<div style="max-width:420px;margin:24px auto 0">${html}</div>`;
+}
+const errosFirebase = e => ({
+  'auth/invalid-credential': 'E-mail ou senha incorretos.', 'auth/wrong-password': 'Senha incorreta.', 'auth/user-not-found': 'Não existe conta com esse e-mail.',
+  'auth/email-already-in-use': 'Já existe uma conta com esse e-mail. Use "Entrar".', 'auth/weak-password': 'A senha precisa ter pelo menos 6 caracteres.',
+  'auth/invalid-email': 'E-mail inválido.', 'auth/too-many-requests': 'Muitas tentativas. Espere um pouco e tente de novo.', 'auth/network-request-failed': 'Sem internet. Conecte-se para entrar.',
+}[e.code] || e.message);
+function telaLogin(modo = 'entrar') {
+  const cad = modo === 'cadastro', esq = modo === 'esqueci';
+  telaAcesso(`<h1 style="font-size:2rem;margin-bottom:2px">${cad ? 'Criar conta' : esq ? 'Recuperar senha' : 'Entrar'}</h1>
+    <p class="mudo" style="margin-top:0">${cad ? 'O acesso é liberado depois da aprovação do ateliê.' : esq ? 'Enviamos um link para criar uma nova senha.' : 'Ateliê Taliê · cada peça conta.'}</p>
+    <form id="fl" class="cartao">
+      ${cad ? '<div class="campo"><label>Nome</label><input name="nome" required autocomplete="name"></div>' : ''}
+      <div class="campo"><label>E-mail</label><input name="email" type="email" required autocomplete="email" inputmode="email"></div>
+      ${esq ? '' : `<div class="campo"><label>Senha</label><input name="senha" type="password" required minlength="6" autocomplete="${cad ? 'new-password' : 'current-password'}"></div>`}
+      <p id="erro" class="mudo" style="color:var(--perigo);min-height:1em;margin:0 0 8px"></p>
+      <button class="btn arg cheio">${cad ? 'Pedir acesso' : esq ? 'Enviar link' : 'Entrar'}</button>
+    </form>
+    <div class="btns" style="justify-content:center">${cad || esq ? '<button class="btn sec peq" data-m="entrar">Já tenho conta</button>' : '<button class="btn sec peq" data-m="cadastro">Criar conta</button><button class="btn sec peq" data-m="esqueci">Esqueci a senha</button>'}</div>`);
+  $$('[data-m]').forEach(b => b.onclick = () => telaLogin(b.dataset.m));
+  $('#fl').onsubmit = async e => {
+    e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); const bt = e.target.querySelector('button'); bt.disabled = true; $('#erro').textContent = '';
+    try {
+      if (cad) await cloud.cadastrar(d.nome, d.email, d.senha);
+      else if (esq) { await cloud.esqueciSenha(d.email); $('#erro').style.color = 'var(--celadon)'; $('#erro').textContent = 'Pronto! Confira seu e-mail (e o spam).'; }
+      else await cloud.entrar(d.email, d.senha);
+    } catch (err) { $('#erro').textContent = errosFirebase(err); }
+    bt.disabled = false;
+  };
+}
+function telaAguardando() {
+  telaAcesso(`<h1>Quase lá, ${esc((cloud.perfil?.nome || '').split(' ')[0])}!</h1>
+    <div class="cartao"><p style="margin-top:0">Seu cadastro (<b>${esc(cloud.usuario.email)}</b>) foi enviado e está <b>aguardando aprovação</b> do ateliê.</p>
+    <p class="mudo">Assim que for aprovado, é só tocar em "Verificar de novo".</p>
+    <div class="btns"><button class="btn arg" id="denovo">Verificar de novo</button><button class="btn sec" id="sair">Sair</button></div></div>`);
+  $('#denovo').onclick = async () => { await cloud.recarregar(); if (cloud.liberado()) posLogin(); else toast('Ainda aguardando aprovação'); };
+  $('#sair').onclick = () => cloud.sair();
+}
+function telaVerificarEmail() {
+  telaAcesso(`<h1>Confirme seu e-mail</h1><div class="cartao"><p style="margin-top:0">Como esta é a conta que aprova os cadastros, mandamos um link de confirmação para <b>${esc(cloud.usuario.email)}</b>. Abra o e-mail (veja também o spam), toque no link e volte aqui.</p>
+    <div class="btns"><button class="btn arg" id="denovo">Já confirmei</button><button class="btn sec" id="reenviar">Reenviar e-mail</button><button class="btn sec" id="sair">Sair</button></div></div>`);
+  $('#denovo').onclick = async () => { await cloud.recarregar(); if (cloud.usuario.emailVerified) posLogin(); else toast('Ainda não confirmado'); };
+  $('#reenviar').onclick = async () => { try { await cloud.reenviarVerificacao(); toast('E-mail reenviado'); } catch (e) { toast(errosFirebase(e)); } };
+  $('#sair').onclick = () => cloud.sair();
+}
+async function posLogin() {
+  LIBERADO = true; document.body.classList.remove('sem-login');
+  // dados que estavam só neste aparelho (antes do login)
+  if (cloud.ativo && !(await db.cfg('locaisVerificados'))) {
+    const { total } = await db.dadosLocais();
+    if (total > 0 && confirm(`Encontrei ${total} registros salvos neste aparelho (peças, fornadas, esmaltes…). Levar para a sua conta?`)) { await db.levarLocaisParaConta(); toast('Dados levados para a sua conta'); }
+    await db.cfg('locaisVerificados', true);
+  }
+  await migracoes();
+  render();
+}
+async function migracoes() {
+  // corrige área da placa salva como "1,6" por causa do separador de milhar (versões até 21/12)
+  const c = await db.cfg('ateliê'); if (c && +c.areaPlaca > 0 && +c.areaPlaca < 50) { c.areaPlaca = Math.round(c.areaPlaca * 1000); await db.cfg('ateliê', c); }
+  // atualiza o catálogo de quem já tinha carregado a versão sem fotos
+  if ((await db.cfg('catalogoVersao') || 0) < 2) { if ((await db.listar('esmaltes')).some(e => e.catalogo)) await carregarCatalogo(); await db.cfg('catalogoVersao', 2); }
+}
+
+rota('aprovar', async app => {
+  if (!cloud.ehAdmin()) { app.innerHTML = '<div class="vazio">Só a administradora do ateliê aprova cadastros.</div>'; return; }
+  const us = await cloud.listarUsuarios();
+  const pend = us.filter(u => !u.aprovado), ok = us.filter(u => u.aprovado);
+  const linha = (u, botoes) => `<li><div class="linha"><span><b>${esc(u.nome)}</b><br><span class="mudo">${esc(u.email)} · ${dataBR(u.criado)}</span></span><span style="display:flex;gap:6px">${botoes}</span></div></li>`;
+  app.innerHTML = `<h1>Aprovar usuários</h1>
+    <div class="secao">Aguardando (${pend.length})</div>${pend.length ? `<div class="cartao"><ul class="lista">${pend.map(u => linha(u, `<button class="btn arg peq" data-ok="${u.uid}">Aprovar</button><button class="btn perigo peq" data-nao="${u.uid}">Recusar</button>`)).join('')}</ul></div>` : '<div class="vazio">Nenhum cadastro esperando.</div>'}
+    <div class="secao">Com acesso (${ok.length})</div><div class="cartao"><ul class="lista">${ok.map(u => linha(u, u.email === cloud.usuario.email ? '<span class="tag ok">você</span>' : `<button class="btn sec peq" data-tirar="${u.uid}">Tirar acesso</button>`)).join('')}</ul></div>
+    <p class="mudo">Cada pessoa aprovada tem o próprio ateliê no app: os dados de uma conta não aparecem para outra.</p>`;
+  $$('[data-ok]', app).forEach(b => b.onclick = async () => { await cloud.aprovar(b.dataset.ok, true); toast('Aprovado'); render(); });
+  $$('[data-nao]', app).forEach(b => b.onclick = async () => { if (confirm('Recusar este cadastro?')) { await cloud.recusar(b.dataset.nao); render(); } });
+  $$('[data-tirar]', app).forEach(b => b.onclick = async () => { if (confirm('Tirar o acesso desta pessoa?')) { await cloud.aprovar(b.dataset.tirar, false); render(); } });
+});
+
 // ---------- iniciar ----------
-// corrige área da placa salva como "1,6" por causa do separador de milhar (versões até 21/12)
-(async () => { const c = await db.cfg('ateliê'); if (c && +c.areaPlaca > 0 && +c.areaPlaca < 50) { c.areaPlaca = Math.round(c.areaPlaca * 1000); await db.cfg('ateliê', c); } })();
-// atualiza o catálogo de quem já tinha carregado a versão sem fotos
-(async () => { if ((await db.cfg('catalogoVersao') || 0) < 2) { if ((await db.listar('esmaltes')).some(e => e.catalogo)) await carregarCatalogo(); await db.cfg('catalogoVersao', 2); if (location.hash.startsWith('#/esmalte')) render(); } })();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-render();
+if (cloud.ativo) {
+  $('#app').innerHTML = '<div class="vazio">Carregando…</div>';
+  cloud.observar(estado => {
+    LIBERADO = false;
+    if (estado === 'sem-login') telaLogin();
+    else if (estado === 'aguardando') telaAguardando();
+    else if (estado === 'verificar-email') telaVerificarEmail();
+    else posLogin();
+  });
+} else { migracoes().then(render); }

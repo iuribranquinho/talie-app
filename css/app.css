@@ -98,3 +98,6 @@ textarea{min-height:84px;resize:vertical}
 .resultado{font-family:var(--serif);font-size:2rem;font-weight:600;color:var(--argila)}
 .progresso{height:8px;background:#EEE6DA;border-radius:99px;overflow:hidden}.progresso i{display:block;height:100%;background:var(--forno)}
 @media (min-width:760px){.coluna{flex-basis:240px}.fab{right:calc(50% - 430px)}}
+
+body.sem-login .abas{display:none}
+body.sem-login{padding-bottom:20px}

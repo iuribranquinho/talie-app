@@ -6,6 +6,7 @@
 import { KB } from './kb.js';
 import { lerMensagem, analisar, textoAnalise, PROGRAMAS_PADRAO } from './firing.js';
 import * as db from './db.js';
+import { responderDados, carregarTudo, retrato } from './ateliedados.js';
 import { lerPedido, precificar, explicar, custoFornoPorCm2, TIPOS, QUEIMA_PADRAO } from './pricing.js';
 
 const fold = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -94,9 +95,10 @@ export async function carregarIA(modelo, progresso) {
 async function reescreverComIA(pergunta, trechos, base) {
   if (!engine) return null;
   const ctx = trechos.map(t => `## ${t.d.titulo}\n${t.d.texto}`).join('\n\n');
+  let foto = ''; try { foto = retrato(await carregarTudo()).replace(/\*\*/g, ''); } catch (e) { }
   const r = await engine.chat.completions.create({
     messages: [
-      { role: 'system', content: 'Você é a Brasa, assistente do ateliê de cerâmica Taliê. Responda em português do Brasil, curto e prático, usando SOMENTE as informações do caderno abaixo. Se o caderno não tiver a resposta, diga que não sabe.\n\n' + ctx },
+      { role: 'system', content: 'Você é a Brasa, assistente do ateliê de cerâmica Taliê. Responda em português do Brasil, curto e prático, usando SOMENTE as informações do ateliê e do caderno abaixo. Se não tiver a resposta, diga que não sabe.\n\n' + foto + '\n\n' + ctx },
       { role: 'user', content: pergunta },
     ], temperature: 0.3, max_tokens: 350,
   });
@@ -165,13 +167,16 @@ export async function responder(texto, { usarIA = false } = {}) {
     return { texto: baixos.length ? '**Abaixo do mínimo:**\n' + baixos.map(m => `• ${m.nome}: ${fmt(m.qtd)} ${m.unidade || ''} (mínimo ${fmt(m.minimo)})`).join('\n') : 'Tudo acima do estoque mínimo. 👍' };
   }
   if (/encomenda|prazo|entrega/.test(t)) {
-    const es = (await db.listar('encomendas')).filter(e => e.status !== 'entregue').sort((a, b) => (a.prazo || '9').localeCompare(b.prazo || '9'));
+    const es = (await db.listar('encomendas')).filter(e => e.status !== 'Entregue').sort((a, b) => (a.prazo || '9').localeCompare(b.prazo || '9'));
     return { texto: es.length ? '**Encomendas em aberto:**\n' + es.map(e => `• ${e.titulo || 'Encomenda'}${e.cliente ? ' · ' + e.cliente : ''}${e.prazo ? ' · prazo ' + new Date(e.prazo + 'T12:00').toLocaleDateString('pt-BR') : ''}`).join('\n') : 'Nenhuma encomenda em aberto.' };
   }
   if (/quantas pecas|pecas (em|na|no)|producao/.test(t)) {
     const ps = await db.listar('pecas'); const por = {};
     for (const p of ps) por[p.etapa || 'Modelagem'] = (por[p.etapa || 'Modelagem'] || 0) + 1;
     return { texto: ps.length ? '**Peças por etapa:**\n' + Object.entries(por).map(([k, v]) => `• ${k}: ${v}`).join('\n') : 'Nenhuma peça cadastrada ainda.' };
+  }
+  if (/vendi|vendemos|faturei|faturamento|faturou|ganhei|lucro|resultado|gastei|gastamos|despesa|financeiro|a receber|a pagar/.test(t)) {
+    const r = await responderDados(texto); if (r) return r;
   }
   if (/preco|precific|cobrar|custo d|quanto vend|quanto cust/.test(t)) {
     const ped = lerPedido(texto);
@@ -187,8 +192,11 @@ export async function responder(texto, { usarIA = false } = {}) {
     return { texto: explicar(r) + aviso + '\n_Esmalte a R$ 0,15/g; na tela completa dá para escolher o esmalte e ajustar cada etapa._', acao: 'calculadora?' + q, acaoRotulo: 'ajustar e salvar a peça' };
   }
   if (/^(oi|ola|bom dia|boa tarde|boa noite|ajuda|help)\b/.test(t) || t.trim() === '?') {
-    return { texto: 'Oi! Eu sou a Brasa, do ateliê Taliê. Posso:\n• acompanhar a queima: mande a leitura do visor, ex. **"437 23:10"** ou **"descendo 568 06:28"**;\n• fazer contas: **"retração 10 8,7"**, **"absorção 52,1 50"**;\n• tirar dúvidas do Caderno de Queima: **"por que deu pinhole?"**, **"qual cone é 1240?"**;\n• ver o ateliê: **"estoque"**, **"encomendas"**, **"peças em produção"**.' };
+    return { texto: 'Oi! Eu sou a Brasa, do ateliê Taliê. Posso:\n• acompanhar a queima: mande a leitura do visor, ex. **"437 23:10"** ou **"descendo 568 06:28"**;\n• fazer contas: **"retração 10 8,7"**, **"absorção 52,1 50"**;\n• tirar dúvidas do Caderno de Queima: **"por que deu pinhole?"**, **"qual cone é 1240?"**;\n• ver tudo do ateliê: **"resumo"**, **"última queima"**, **"queimas de dezembro"**, **"alunas"**, **"clientes"**, **"quanto vendi este mês"**, **"peças prontas"**, **"estoque"**, **"encomendas"**, ou o nome de uma cliente, peça ou esmalte.' };
   }
+
+  // tudo o que está registrado no app (fornadas, alunas, clientes, financeiro, peças, nomes)
+  try { const r = await responderDados(texto, w => !!DF[w]); if (r) return r; } catch (e) { console.warn(e); }
 
   // conhecimento
   const achados = buscar(texto, 2);
