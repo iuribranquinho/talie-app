@@ -694,7 +694,7 @@ function telaAcesso(html) {
 const errosFirebase = e => ({
   'auth/invalid-credential': 'E-mail ou senha incorretos.', 'auth/wrong-password': 'Senha incorreta.', 'auth/user-not-found': 'Não existe conta com esse e-mail.',
   'auth/email-already-in-use': 'Já existe uma conta com esse e-mail. Use "Entrar".', 'auth/weak-password': 'A senha precisa ter pelo menos 6 caracteres.',
-  'auth/invalid-email': 'E-mail inválido.', 'auth/too-many-requests': 'Muitas tentativas. Espere um pouco e tente de novo.', 'auth/network-request-failed': 'Sem internet. Conecte-se para entrar.',
+  'auth/invalid-email': 'E-mail inválido.', 'auth/too-many-requests': 'Muitas tentativas. Espere um pouco e tente de novo.', 'auth/network-request-failed': 'Sem internet. Conecte-se para entrar.', 'auth/unauthorized-domain': 'Este endereço ainda não foi autorizado no Firebase (Authentication → Configurações → Domínios autorizados).', 'auth/operation-not-allowed': 'Este jeito de entrar ainda não foi ativado no Firebase.', 'auth/account-exists-with-different-credential': 'Já existe uma conta com esse e-mail. Entre com e-mail e senha.',
 }[e.code] || e.message);
 function telaLogin(modo = 'entrar') {
   const cad = modo === 'cadastro', esq = modo === 'esqueci';
@@ -706,9 +706,12 @@ function telaLogin(modo = 'entrar') {
       ${esq ? '' : `<div class="campo"><label>Senha</label><input name="senha" type="password" required minlength="6" autocomplete="${cad ? 'new-password' : 'current-password'}"></div>`}
       <p id="erro" class="mudo" style="color:var(--perigo);min-height:1em;margin:0 0 8px"></p>
       <button class="btn arg cheio">${cad ? 'Pedir acesso' : esq ? 'Enviar link' : 'Entrar'}</button>
+      ${esq ? '' : `<div class="mudo" style="text-align:center;margin:12px 0 10px">ou</div>
+      <button type="button" class="btn sec cheio" id="google" style="display:flex;align-items:center;justify-content:center;gap:10px"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.5 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.7-4.1-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>${cad ? 'Pedir acesso com Google' : 'Entrar com Google'}</button>`}
     </form>
     <div class="btns" style="justify-content:center">${cad || esq ? '<button class="btn sec peq" data-m="entrar">Já tenho conta</button>' : '<button class="btn sec peq" data-m="cadastro">Criar conta</button><button class="btn sec peq" data-m="esqueci">Esqueci a senha</button>'}</div>`);
   $$('[data-m]').forEach(b => b.onclick = () => telaLogin(b.dataset.m));
+  const gg = $('#google'); if (gg) gg.onclick = async () => { $('#erro').textContent = ''; try { await cloud.entrarGoogle(); } catch (err) { if (!/popup-closed|cancelled-popup/.test(err.code || '')) $('#erro').textContent = errosFirebase(err); } };
   $('#fl').onsubmit = async e => {
     e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); const bt = e.target.querySelector('button'); bt.disabled = true; $('#erro').textContent = '';
     try {

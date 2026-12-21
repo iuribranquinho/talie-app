@@ -23,6 +23,7 @@ export const liberado = () => ehAdmin() || perfil?.aprovado === true;
 // chama fn(estado) quando o login muda: 'sem-login' | 'aguardando' | 'verificar-email' | 'ok'
 export function observar(fn) {
   iniciar();
+  fb.getRedirectResult(auth).catch(e => console.warn('google', e));
   fb.onAuthStateChanged(auth, async u => {
     usuario = u; perfil = null;
     if (!u) return fn('sem-login');
@@ -37,7 +38,7 @@ async function lerPerfil(uid) {
 }
 async function criarPerfil(u, nome) {
   const p = { uid: u.uid, email: u.email.toLowerCase(), nome: nome || u.email.split('@')[0], aprovado: u.email.toLowerCase() === ADMIN_EMAIL, criado: new Date().toISOString() };
-  try { await fb.setDoc(fb.doc(fs, 'usuarios', u.uid), p); } catch (e) { console.warn('perfil', e); }
+  try { await fb.setDoc(fb.doc(fs, 'usuarios', u.uid), p); if (!p.aprovado) avisarAdmin(p.nome, p.email); } catch (e) { console.warn('perfil', e); }
   return p;
 }
 export async function recarregar() { await usuario?.reload(); await usuario?.getIdToken(true); usuario = auth.currentUser; perfil = await lerPerfil(usuario.uid); }
@@ -49,7 +50,12 @@ export async function cadastrar(nome, email, senha) {
   const c = await fb.createUserWithEmailAndPassword(auth, email.trim(), senha);
   await fb.updateProfile(c.user, { displayName: nome }).catch(() => {});
   if (email.trim().toLowerCase() === ADMIN_EMAIL) await fb.sendEmailVerification(c.user);
-  else avisarAdmin(nome, email.trim());
+}
+// entrar com Google: janela (popup); se o navegador bloquear, vai pela página do Google e volta
+export async function entrarGoogle() {
+  const prov = new fb.GoogleAuthProvider(); prov.setCustomParameters({ prompt: 'select_account' });
+  try { await fb.signInWithPopup(auth, prov); }
+  catch (e) { if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') await fb.signInWithRedirect(auth, prov); else throw e; }
 }
 export const reenviarVerificacao = () => fb.sendEmailVerification(auth.currentUser);
 export const esqueciSenha = email => fb.sendPasswordResetEmail(auth, email.trim());
