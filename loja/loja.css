@@ -57,3 +57,7 @@ dialog::backdrop{background:rgba(42,35,32,.45)}
 .segue{display:inline-flex;margin-top:6px;border:1px solid var(--tinta);border-radius:12px;padding:10px 16px;color:var(--tinta);text-decoration:none;font-weight:600}
 dialog{max-height:92dvh;overflow:auto}
 @media(max-width:699px){.ficha img{aspect-ratio:4/3}}
+.acoes{display:flex;align-items:center;gap:6px}
+.entrar{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--tinta);border-radius:99px;padding:7px 14px 7px 10px;color:var(--tinta);text-decoration:none;font:600 .9rem var(--sans)}
+.entrar svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7}
+.entrar.logado{background:var(--tinta);color:#fff}

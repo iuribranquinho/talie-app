@@ -3,14 +3,27 @@ service cloud.firestore {
   match /databases/{db}/documents {
     function admin() { return request.auth != null && request.auth.token.email == 'tatabenedeti@gmail.com' && request.auth.token.email_verified == true; }
     function aprovado() { return request.auth != null && exists(/databases/$(db)/documents/usuarios/$(request.auth.uid)) && get(/databases/$(db)/documents/usuarios/$(request.auth.uid)).data.aprovado == true; }
+
+    // contas: toda conta nova nasce cliente; só a Talita libera o app (aluna ou ceramista)
     match /usuarios/{uid} {
       allow read: if request.auth != null && (request.auth.uid == uid || admin());
-      allow create: if request.auth != null && request.auth.uid == uid && (request.resource.data.aprovado == false || request.auth.token.email == 'tatabenedeti@gmail.com');
+      allow create: if request.auth != null && request.auth.uid == uid
+        && ((request.resource.data.aprovado == false && request.resource.data.get('tipo', 'cliente') == 'cliente')
+            || request.auth.token.email == 'tatabenedeti@gmail.com');
       allow update, delete: if admin();
     }
+
     // vitrine pública da loja: qualquer visitante lê, só a Talita publica
     match /loja/{id} { allow read: if true; allow write: if admin(); }
     match /site/{id} { allow read: if true; allow write: if admin(); }
+
+    // compras: cada cliente vê só as dele (e-mail confirmado); só a Talita registra
+    match /compras/{id} {
+      allow read: if admin() || (request.auth != null && request.auth.token.email_verified == true && resource.data.email == request.auth.token.email);
+      allow write: if admin();
+    }
+
+    // ateliê de cada conta com o app liberado
     match /dados/{uid}/{col}/{id} {
       allow read, write: if request.auth != null && request.auth.uid == uid && (aprovado() || admin());
     }

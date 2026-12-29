@@ -110,6 +110,7 @@ const ESQ = {
     { k: 'telefone', l: 'WhatsApp', t: 'tel', meia: 1 },
     { k: 'instagram', l: 'Instagram', t: 'text', meia: 1 },
     { k: 'tipo', l: 'Tipo', t: 'select', op: ['Cliente', 'Aluna/aluno', 'Loja parceira'] },
+    { k: 'email', l: 'E-mail', t: 'email', meia: 1 },
     { k: 'obs', l: 'Observações', t: 'textarea' }] },
   lancamentos: { titulo: 'Lançamento', campos: [
     { k: 'tipo', l: 'Tipo', t: 'select', op: ['Entrada', 'Saída'], meia: 1 },
@@ -119,6 +120,9 @@ const ESQ = {
     { k: 'categoria', l: 'Categoria', t: 'select', op: ['Venda', 'Encomenda', 'Aula', 'Feira', 'Material', 'Energia', 'Forno', 'Embalagem', 'Transporte', 'Outro'], meia: 1 },
     { k: 'pago', l: 'Situação', t: 'select', op: ['Pago', 'A pagar / a receber'] }] },
 };
+
+// endereço da loja a partir do app
+const LOJA_URL = 'loja/';
 
 // ---------- roteador ----------
 const rotas = {};
@@ -321,7 +325,9 @@ rota('peca', async (app, id) => {
   };
   const v = $('#vender'); if (v) v.onclick = async () => {
     const valor = n(prompt('Valor da venda (R$):', p.preco || num(r.recomendado, 2))); if (!valor) return;
-    await db.salvar('lancamentos', { tipo: 'Entrada', data: hoje(), descricao: 'Venda: ' + p.nome, valor, categoria: 'Venda', pago: 'Pago', pecaId: p.id });
+    const email = cloud.ativo && cloud.ehAdmin() ? (prompt('E-mail do cliente (para a compra aparecer na conta dele). Pode deixar vazio:', '') || '').trim() : '';
+    const lanc = await db.salvar('lancamentos', { tipo: 'Entrada', data: hoje(), descricao: 'Venda: ' + p.nome, valor, categoria: 'Venda', pago: 'Pago', pecaId: p.id, emailCliente: email });
+    if (email.includes('@')) { try { await cloud.registrarCompra({ id: lanc.id, email, nome: p.nome, valor, data: hoje(), foto: await fotoLoja(p.foto, 300), pecaId: p.id }); } catch (e) { console.warn('compra', e); } }
     p.etapa = 'Vendida'; p.preco = valor; (p.historico ||= []).push({ etapa: 'Vendida', data: new Date().toISOString() }); await db.salvar('pecas', p); toast('Venda registrada'); render();
   };
 });
@@ -483,7 +489,7 @@ async function painelIA(usarIA) {
 
 // ---------- MAIS ----------
 rota('mais', async app => {
-  let pend = 0; if (cloud.ehAdmin()) { try { pend = (await cloud.listarUsuarios()).filter(u => !u.aprovado).length; } catch {} }
+  let pend = 0; if (cloud.ehAdmin()) { try { const visto = (await db.cfg('contasVistas')) || ''; pend = (await cloud.listarUsuarios()).filter(u => !u.aprovado && (u.criado || '') > visto).length; } catch {} }
   app.innerHTML = `<h1>Ateliê</h1><div class="menu-mais">
     <a href="#/esmaltes"><span class="i">🎨</span>Esmaltes (catálogo e receitas)</a>
     <a href="#/encomendas"><span class="i">📦</span>Encomendas</a>
@@ -493,7 +499,8 @@ rota('mais', async app => {
     <a href="#/calculadora"><span class="i">🧮</span>Precificação (Ceres)</a>
     <a href="#/caderno"><span class="i">📓</span>Caderno de Queima</a>
     <a href="#/ajustes"><span class="i">⚙️</span>Ajustes e backup</a>
-    ${cloud.ehAdmin() ? `<a href="#/aprovar"><span class="i">✅</span>Aprovar usuários${pend ? ` <span class="tag alerta">${pend}</span>` : ''}</a>` : ''}
+    <a href="${LOJA_URL}"><span class="i">🛍️</span>Ver a loja do site</a>
+    ${cloud.ehAdmin() ? `<a href="#/aprovar"><span class="i">✅</span>Contas (clientes, alunas, ceramistas)${pend ? ` <span class="tag alerta">${pend} nova${pend > 1 ? 's' : ''}</span>` : ''}</a>` : ''}
     ${cloud.ativo && cloud.usuario ? `<a href="#/" id="sair"><span class="i">🚪</span>Sair <span class="mudo">(${esc(cloud.usuario.email)})</span></a>` : ''}</div>
     <p class="mudo" style="margin-top:20px">${cloud.ativo ? 'Seus dados ficam na sua conta e aparecem em qualquer aparelho em que você entrar. Funciona offline e sincroniza quando voltar a internet.' : 'Tudo fica guardado só neste aparelho. Faça backup de vez em quando em Ajustes.'}</p>`;
   const sr = $('#sair'); if (sr) sr.onclick = async e => { e.preventDefault(); if (confirm('Sair da conta neste aparelho?')) await cloud.sair(); };
@@ -730,17 +737,18 @@ const errosFirebase = e => ({
 function telaLogin(modo = 'entrar') {
   const cad = modo === 'cadastro', esq = modo === 'esqueci';
   telaAcesso(`<h1 style="font-size:2rem;margin-bottom:2px">${cad ? 'Criar conta' : esq ? 'Recuperar senha' : 'Entrar'}</h1>
-    <p class="mudo" style="margin-top:0">${cad ? 'O acesso é liberado depois da aprovação do ateliê.' : esq ? 'Enviamos um link para criar uma nova senha.' : 'Ateliê Taliê · cada peça conta.'}</p>
+    <p class="mudo" style="margin-top:0">${cad ? 'Com a conta você acompanha suas compras. Alunas e ceramistas: depois de criar, a Talita libera o app para você.' : esq ? 'Enviamos um link para criar uma nova senha.' : 'Uma conta só para tudo: compras, aulas e ateliê.'}</p>
     <form id="fl" class="cartao">
       ${cad ? '<div class="campo"><label>Nome</label><input name="nome" required autocomplete="name"></div>' : ''}
       <div class="campo"><label>E-mail</label><input name="email" type="email" required autocomplete="email" inputmode="email"></div>
       ${esq ? '' : `<div class="campo"><label>Senha</label><input name="senha" type="password" required minlength="6" autocomplete="${cad ? 'new-password' : 'current-password'}"></div>`}
       <p id="erro" class="mudo" style="color:var(--perigo);min-height:1em;margin:0 0 8px"></p>
-      <button class="btn arg cheio">${cad ? 'Pedir acesso' : esq ? 'Enviar link' : 'Entrar'}</button>
+      <button class="btn arg cheio">${cad ? 'Criar conta' : esq ? 'Enviar link' : 'Entrar'}</button>
       ${esq ? '' : `<div class="mudo" style="text-align:center;margin:12px 0 10px">ou</div>
-      <button type="button" class="btn sec cheio" id="google" style="display:flex;align-items:center;justify-content:center;gap:10px"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.5 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.7-4.1-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>${cad ? 'Pedir acesso com Google' : 'Entrar com Google'}</button>`}
+      <button type="button" class="btn sec cheio" id="google" style="display:flex;align-items:center;justify-content:center;gap:10px"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.5 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.7-4.1-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>${cad ? 'Criar conta com Google' : 'Entrar com Google'}</button>`}
     </form>
-    <div class="btns" style="justify-content:center">${cad || esq ? '<button class="btn sec peq" data-m="entrar">Já tenho conta</button>' : '<button class="btn sec peq" data-m="cadastro">Criar conta</button><button class="btn sec peq" data-m="esqueci">Esqueci a senha</button>'}</div>`);
+    <div class="btns" style="justify-content:center">${cad || esq ? '<button class="btn sec peq" data-m="entrar">Já tenho conta</button>' : '<button class="btn sec peq" data-m="cadastro">Criar conta</button><button class="btn sec peq" data-m="esqueci">Esqueci a senha</button>'}</div>
+    <p style="text-align:center;margin-top:18px"><a href="${LOJA_URL}">← Ver a loja</a></p>`);
   $$('[data-m]').forEach(b => b.onclick = () => telaLogin(b.dataset.m));
   const gg = $('#google'); if (gg) gg.onclick = async () => { $('#erro').textContent = ''; try { await cloud.entrarGoogle(); } catch (err) { if (!/popup-closed|cancelled-popup/.test(err.code || '')) $('#erro').textContent = errosFirebase(err); } };
   $('#fl').onsubmit = async e => {
@@ -753,13 +761,26 @@ function telaLogin(modo = 'entrar') {
     bt.disabled = false;
   };
 }
-function telaAguardando() {
-  telaAcesso(`<h1>Quase lá, ${esc((cloud.perfil?.nome || '').split(' ')[0])}!</h1>
-    <div class="cartao"><p style="margin-top:0">Seu cadastro (<b>${esc(cloud.usuario.email)}</b>) foi enviado e está <b>aguardando aprovação</b> do ateliê.</p>
-    <p class="mudo">Assim que for aprovado, é só tocar em "Verificar de novo".</p>
-    <div class="btns"><button class="btn arg" id="denovo">Verificar de novo</button><button class="btn sec" id="sair">Sair</button></div></div>`);
-  $('#denovo').onclick = async () => { await cloud.recarregar(); if (cloud.liberado()) posLogin(); else toast('Ainda aguardando aprovação'); };
+async function telaCliente() {
+  const u = cloud.usuario, nome = esc((cloud.perfil?.nome || u.displayName || '').split(' ')[0]);
+  telaAcesso(`<h1>Olá${nome ? ', ' + nome : ''}!</h1><p class="mudo" style="margin-top:0">${esc(u.email)}</p>
+    <div class="secao">Minhas compras</div><div id="compras"><div class="vazio">Carregando…</div></div>
+    <div class="btns" style="margin-top:14px"><a class="btn arg" href="${LOJA_URL}">Ver a loja</a><button class="btn sec" id="sair">Sair</button></div>
+    <p class="mudo" style="margin-top:18px">É aluna ou ceramista do ateliê? Peça para a Talita liberar o app na sua conta e depois toque em <a href="#/" id="denovo">verificar de novo</a>.</p>`);
   $('#sair').onclick = () => cloud.sair();
+  $('#denovo').onclick = async e => { e.preventDefault(); await cloud.recarregar(); if (cloud.liberado()) posLogin(); else toast('O app ainda não foi liberado nesta conta'); };
+  const box = $('#compras');
+  if (!u.emailVerified) {
+    box.innerHTML = `<div class="cartao"><p style="margin-top:0">Para ver suas compras, confirme seu e-mail: mandamos um link para <b>${esc(u.email)}</b> (veja também o spam).</p><div class="btns"><button class="btn arg peq" id="jaconf">Já confirmei</button><button class="btn sec peq" id="reenv">Reenviar e-mail</button></div></div>`;
+    $('#jaconf').onclick = async () => { await cloud.recarregar(); if (cloud.usuario.emailVerified) telaCliente(); else toast('Ainda não confirmado'); };
+    $('#reenv').onclick = async () => { try { await cloud.reenviarVerificacao(); toast('E-mail reenviado'); } catch (e) { toast(errosFirebase(e)); } };
+    return;
+  }
+  try {
+    const cs = await cloud.minhasCompras();
+    box.innerHTML = cs.length ? `<div class="cartao"><ul class="lista">${cs.map(c => `<li class="linha" style="gap:12px">${c.foto ? `<img src="${c.foto}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">` : ''}<span style="flex:1"><b>${esc(c.nome)}</b><br><span class="mudo">${dataBR(c.data)}</span></span><b>${reais(c.valor)}</b></li>`).join('')}</ul></div>`
+      : '<div class="vazio">Nenhuma compra ainda. Quando você comprar uma peça, ela aparece aqui.</div>';
+  } catch (e) { console.warn(e); box.innerHTML = '<div class="vazio">Não deu para carregar agora. Tente de novo mais tarde.</div>'; }
 }
 function telaVerificarEmail() {
   telaAcesso(`<h1>Confirme seu e-mail</h1><div class="cartao"><p style="margin-top:0">Como esta é a conta que aprova os cadastros, mandamos um link de confirmação para <b>${esc(cloud.usuario.email)}</b>. Abra o e-mail (veja também o spam), toque no link e volte aqui.</p>
@@ -790,17 +811,21 @@ async function migracoes() {
 }
 
 rota('aprovar', async app => {
-  if (!cloud.ehAdmin()) { app.innerHTML = '<div class="vazio">Só a administradora do ateliê aprova cadastros.</div>'; return; }
-  const us = await cloud.listarUsuarios();
-  const pend = us.filter(u => !u.aprovado), ok = us.filter(u => u.aprovado);
-  const linha = (u, botoes) => `<li><div class="linha"><span><b>${esc(u.nome)}</b><br><span class="mudo">${esc(u.email)} · ${dataBR(u.criado)}</span></span><span style="display:flex;gap:6px">${botoes}</span></div></li>`;
-  app.innerHTML = `<h1>Aprovar usuários</h1>
-    <div class="secao">Aguardando (${pend.length})</div>${pend.length ? `<div class="cartao"><ul class="lista">${pend.map(u => linha(u, `<button class="btn arg peq" data-ok="${u.uid}">Aprovar</button><button class="btn perigo peq" data-nao="${u.uid}">Recusar</button>`)).join('')}</ul></div>` : '<div class="vazio">Nenhum cadastro esperando.</div>'}
-    <div class="secao">Com acesso (${ok.length})</div><div class="cartao"><ul class="lista">${ok.map(u => linha(u, u.email === cloud.usuario.email ? '<span class="tag ok">você</span>' : `<button class="btn sec peq" data-tirar="${u.uid}">Tirar acesso</button>`)).join('')}</ul></div>
-    <p class="mudo">Cada pessoa aprovada tem o próprio ateliê no app: os dados de uma conta não aparecem para outra.</p>`;
-  $$('[data-ok]', app).forEach(b => b.onclick = async () => { await cloud.aprovar(b.dataset.ok, true); toast('Aprovado'); render(); });
-  $$('[data-nao]', app).forEach(b => b.onclick = async () => { if (confirm('Recusar este cadastro?')) { await cloud.recusar(b.dataset.nao); render(); } });
-  $$('[data-tirar]', app).forEach(b => b.onclick = async () => { if (confirm('Tirar o acesso desta pessoa?')) { await cloud.aprovar(b.dataset.tirar, false); render(); } });
+  if (!cloud.ehAdmin()) { app.innerHTML = '<div class="vazio">Só a administradora do ateliê mexe nas contas.</div>'; return; }
+  const us = await cloud.listarUsuarios(); const visto = (await db.cfg('contasVistas')) || '';
+  const comApp = us.filter(u => u.aprovado), cli = us.filter(u => !u.aprovado);
+  const NOME = { admin: 'administradora', aluno: 'aluna/aluno', ceramista: 'ceramista' };
+  const linha = (u, botoes) => `<li><div class="linha" style="flex-wrap:wrap"><span><b>${esc(u.nome)}</b>${!u.aprovado && (u.criado || '') > visto ? ' <span class="tag alerta">nova</span>' : ''}<br><span class="mudo">${esc(u.email)} · desde ${dataBR(u.criado)}</span></span><span style="display:flex;gap:6px;flex-wrap:wrap">${botoes}</span></div></li>`;
+  app.innerHTML = `<h1>Contas</h1>
+    <p class="mudo" style="margin-top:-4px">Toda conta nova entra como <b>cliente</b> e vê só as próprias compras. Para uma aluna ou ceramista usar o app, libere aqui.</p>
+    <div class="secao">Usam o app (${comApp.length})</div><div class="cartao"><ul class="lista">${comApp.map(u => linha(u, u.email === cloud.usuario.email ? '<span class="tag ok">você</span>' : `<span class="tag">${NOME[u.tipo] || 'ceramista'}</span><button class="btn sec peq" data-tipo="cliente" data-uid="${u.uid}">Tirar o app</button>`)).join('')}</ul></div>
+    <div class="secao">Clientes (${cli.length})</div>${cli.length ? `<div class="cartao"><ul class="lista">${cli.map(u => linha(u, `<button class="btn sec peq" data-tipo="aluno" data-uid="${u.uid}">Liberar como aluna</button><button class="btn sec peq" data-tipo="ceramista" data-uid="${u.uid}">Como ceramista</button>`)).join('')}</ul></div>` : '<div class="vazio">Nenhum cliente com conta ainda.</div>'}
+    <p class="mudo">Quem usa o app tem o próprio ateliê: os dados de uma conta não aparecem para outra.</p>`;
+  db.cfg('contasVistas', new Date().toISOString());
+  $$('[data-tipo]', app).forEach(b => b.onclick = async () => {
+    const t = b.dataset.tipo; if (t === 'cliente' && !confirm('Tirar o app desta conta? Ela continua vendo as compras.')) return;
+    await cloud.definirTipo(b.dataset.uid, t); toast(t === 'cliente' ? 'Agora é cliente' : 'App liberado'); render();
+  });
 });
 
 // ---------- loja do site ----------
@@ -841,7 +866,7 @@ if (cloud.ativo) {
   cloud.observar(estado => {
     LIBERADO = false;
     if (estado === 'sem-login') telaLogin();
-    else if (estado === 'aguardando') telaAguardando();
+    else if (estado === 'cliente') telaCliente();
     else if (estado === 'verificar-email') telaVerificarEmail();
     else posLogin();
   });

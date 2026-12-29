@@ -1,6 +1,6 @@
 // Loja pública da Taliê: lê só a vitrine (loja/*) e os dados de contato (site/config).
 // Nada de custos, clientes ou outras informações do ateliê chega até aqui.
-import { initializeApp, getFirestore, connectFirestoreEmulator, collection, getDocs, doc, getDoc } from '../js/vendor/firebase.js';
+import { initializeApp, getFirestore, connectFirestoreEmulator, collection, getDocs, doc, getDoc, getAuth, onAuthStateChanged, connectAuthEmulator } from '../js/vendor/firebase.js';
 import { FIREBASE_CONFIG } from '../js/firebase-config.js';
 
 const $ = s => document.querySelector(s);
@@ -25,8 +25,11 @@ let PECAS = [], CFG = {}, CAT = 'Todas';
 async function carregar() {
   try {
     if (!FIREBASE_CONFIG) throw new Error('sem nuvem');
-    const db = getFirestore(initializeApp(FIREBASE_CONFIG, 'loja'));
+    const app = initializeApp(FIREBASE_CONFIG); const db = getFirestore(app);
     if (FIREBASE_CONFIG.emulador) connectFirestoreEmulator(db, '127.0.0.1', FIREBASE_CONFIG.portaFirestore || 8080);
+    // mesmo login do app: se a pessoa já entrou, o botão vira "Minha conta"
+    const auth = getAuth(app); if (FIREBASE_CONFIG.emulador) connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    onAuthStateChanged(auth, u => { const b = $('#entrar'); b.classList.toggle('logado', !!u); $('#entrarTxt').textContent = u ? 'Minha conta' : 'Entrar'; });
     const [s, c] = await Promise.all([getDocs(collection(db, 'loja')), getDoc(doc(db, 'site', 'config')).catch(() => null)]);
     PECAS = s.docs.map(d => d.data()).sort((a, b) => (a.vendida - b.vendida) || (b.prontaEm || b.atualizado || '').localeCompare(a.prontaEm || a.atualizado || ''));
     CFG = c?.exists() ? c.data() : {};
