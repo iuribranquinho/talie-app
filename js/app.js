@@ -119,7 +119,17 @@ const ESQ = {
 // ---------- roteador ----------
 const rotas = {};
 const rota = (p, f) => rotas[p] = f;
+// uma tela por vez: se pedirem outra enquanto esta ainda monta, a mais nova roda logo em seguida
+// (antes, uma tela lenta podia terminar depois e cobrir a que a aba já mostrava)
+let montando = false, pendente = false;
 async function render() {
+  if (montando) { pendente = true; return; }
+  montando = true;
+  try {
+    do { pendente = false; await Promise.race([montar(), new Promise(r => setTimeout(r, 6000))]); } while (pendente);
+  } finally { montando = false; }
+}
+async function montar() {
   if (!LIBERADO) return;
   const h = location.hash.replace(/^#/, '').split('?')[0] || '/';
   const [_, a = '', b = '', c = ''] = h.split('/');
@@ -132,6 +142,8 @@ async function render() {
   window.scrollTo(0, a === 'brasa' ? document.body.scrollHeight : 0);
 }
 addEventListener('hashchange', render);
+// tocar na aba da tela atual também redesenha (no celular, se algo travou, um toque resolve)
+$$('#abas a').forEach(a => a.addEventListener('click', () => { if (a.getAttribute('href') === location.hash || (a.getAttribute('href') === '#/' && !location.hash)) render(); }));
 $('#voltar').onclick = () => history.length > 1 ? history.back() : (location.hash = '#/');
 
 function fab(href, rot = '+') { const a = document.createElement('a'); a.className = 'btn arg fab'; a.href = href; a.textContent = rot; a.setAttribute('aria-label', 'Adicionar'); document.body.append(a); }
@@ -229,6 +241,7 @@ rota('pecas', async app => {
   arrastar(app);
 });
 function arrastar(app) {
+  app._fimArrastar?.abort(); const ac = new AbortController(); app._fimArrastar = ac; const sig = { signal: ac.signal };
   let seg, card, fantasma, alvo, mover = false;
   app.querySelectorAll('.card-peca').forEach(c => {
     c.addEventListener('pointerdown', e => {
@@ -254,8 +267,8 @@ function arrastar(app) {
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.coluna');
     $$('.coluna').forEach(x => x.classList.toggle('alvo', x === el)); alvo = el;
     const k = $('.kanban'); const r = k.getBoundingClientRect(); if (e.clientX > r.right - 30) k.scrollLeft += 12; if (e.clientX < r.left + 30) k.scrollLeft -= 12;
-  }, { passive: false });
-  app.addEventListener('pointerup', fim); app.addEventListener('pointercancel', fim);
+  }, { passive: false, signal: ac.signal });
+  app.addEventListener('pointerup', fim, sig); app.addEventListener('pointercancel', fim, sig);
 }
 
 async function custoPeca(p, cf) {
