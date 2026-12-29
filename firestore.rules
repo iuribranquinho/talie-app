@@ -5,10 +5,12 @@ service cloud.firestore {
     function aprovado() { return request.auth != null && exists(/databases/$(db)/documents/usuarios/$(request.auth.uid)) && get(/databases/$(db)/documents/usuarios/$(request.auth.uid)).data.aprovado == true; }
     match /usuarios/{uid} {
       allow read: if request.auth != null && (request.auth.uid == uid || admin());
-      allow list: if admin();
       allow create: if request.auth != null && request.auth.uid == uid && (request.resource.data.aprovado == false || request.auth.token.email == 'tatabenedeti@gmail.com');
       allow update, delete: if admin();
     }
+    // vitrine pública da loja: qualquer visitante lê, só a Talita publica
+    match /loja/{id} { allow read: if true; allow write: if admin(); }
+    match /site/{id} { allow read: if true; allow write: if admin(); }
     match /dados/{uid}/{col}/{id} {
       allow read, write: if request.auth != null && request.auth.uid == uid && (aprovado() || admin());
     }

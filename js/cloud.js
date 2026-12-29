@@ -114,3 +114,14 @@ export async function gravarVarios(c, objs) {
   for (const o of objs) { b.set(fb.doc(col(c), o.id), limpa(o)); if (++n % 400 === 0) { await b.commit(); b = fb.writeBatch(fs); } }
   await b.commit();
 }
+
+// ----- loja pública (só a administradora publica; qualquer visitante lê) -----
+// loja/{pecaId}: só o que a vitrine precisa (nunca custo, cliente ou anotação interna)
+export async function lojaPublicar(item) { if (ehAdmin()) await fb.setDoc(fb.doc(fs, 'loja', item.id), limpa(item)); }
+export async function lojaTirar(id) { if (ehAdmin()) await fb.deleteDoc(fb.doc(fs, 'loja', id)).catch(() => {}); }
+export async function lojaIds() { const s = await fb.getDocs(fb.collection(fs, 'loja')); return s.docs.map(d => d.id); }
+export async function siteConfig(v) {
+  const ref = fb.doc(fs, 'site', 'config');
+  if (v === undefined) { const s = await fb.getDoc(ref).catch(() => null); return s?.exists() ? s.data() : {}; }
+  if (ehAdmin()) await fb.setDoc(ref, limpa(v));
+}

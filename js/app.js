@@ -67,7 +67,11 @@ const ESQ = {
     { k: 'horas', l: 'Horas de trabalho', t: 'number', meia: 1 },
     { k: 'preco', l: 'Preço de venda (R$)', t: 'number', meia: 1 },
     { k: 'encomendaId', l: 'Encomenda', t: 'ref', col: 'encomendas', rot: 'titulo', meia: 1 },
-    { k: 'obs', l: 'Observações', t: 'textarea' }] },
+    { k: 'obs', l: 'Observações (internas)', t: 'textarea' },
+    { k: 'naLoja', l: 'Mostrar na loja do site', t: 'select', op: ['Não', 'Sim'], meia: 1 },
+    { k: 'categoria', l: 'Categoria na loja', t: 'select', op: ['Canecas', 'Xícaras', 'Pratos', 'Bowls', 'Vasos', 'Travessas', 'Decoração', 'Outros'], meia: 1 },
+    { k: 'medidas', l: 'Medidas para a loja', t: 'text', dica: 'ex.: 8 cm × 9 cm, 300 ml' },
+    { k: 'descricaoLoja', l: 'Descrição na loja', t: 'textarea', dica: 'o que o cliente vê: cor, uso, cuidados…' }] },
   esmaltes: { titulo: 'Esmalte', campos: [
     { k: 'foto', l: 'Foto da amostra / plaquinha', t: 'foto' },
     { k: 'nome', l: 'Nome', t: 'text', req: 1 },
@@ -306,10 +310,15 @@ rota('peca', async (app, id) => {
       ${p.preco ? `<tr><td>Preço definido</td><td class="n">${reais(p.preco)} <span class="mudo">(lucro ${num((p.preco / r.custo - 1) * 100, 0)}%)</span></td></tr>` : ''}
     </table>${p.ficha ? '' : '<p class="mudo" style="margin-bottom:0">Estimativa rápida. Precifique com a Ceres para usar as medidas e os tempos reais.</p>'}</div>
     <a class="btn sec cheio" href="#/calculadora/${p.id}" style="margin-bottom:10px">${p.ficha ? 'Refazer a precificação' : 'Precificar com a Ceres'}</a>
+    ${p.etapa === 'Pronta' && cloud.ehAdmin() ? `<button class="btn sec cheio" id="loja" style="margin-bottom:10px">${p.naLoja === 'Sim' ? '✓ Na loja do site · tirar' : 'Mostrar na loja do site'}</button>` : ''}
     ${p.etapa === 'Pronta' ? `<button class="btn arg cheio" id="vender">Registrar venda${p.preco ? ' por ' + reais(p.preco) : ''}</button>` : ''}
     ${p.obs ? `<div class="secao">Observações</div><div class="cartao" style="white-space:pre-wrap">${esc(p.obs)}</div>` : ''}
     ${p.historico?.length ? `<div class="secao">Histórico</div><ul class="lista">${p.historico.slice().reverse().map(h => `<li class="linha"><span>${esc(h.etapa)}</span><span class="mudo">${new Date(h.data).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></li>`).join('')}</ul>` : ''}`;
   $$('[data-mv]', app).forEach(b => b.onclick = async () => { p.etapa = ETAPAS[+b.dataset.mv]; (p.historico ||= []).push({ etapa: p.etapa, data: new Date().toISOString() }); await db.salvar('pecas', p); toast('Etapa: ' + p.etapa); render(); });
+  const lj = $('#loja'); if (lj) lj.onclick = async () => {
+    if (p.naLoja !== 'Sim' && !p.preco) { const pr = n(prompt('Preço na loja (R$):', num(r.recomendado, 2))); if (!pr) return; p.preco = pr; }
+    p.naLoja = p.naLoja === 'Sim' ? 'Não' : 'Sim'; await db.salvar('pecas', p); toast(p.naLoja === 'Sim' ? 'Está na loja' : 'Saiu da loja'); render();
+  };
   const v = $('#vender'); if (v) v.onclick = async () => {
     const valor = n(prompt('Valor da venda (R$):', p.preco || num(r.recomendado, 2))); if (!valor) return;
     await db.salvar('lancamentos', { tipo: 'Entrada', data: hoje(), descricao: 'Venda: ' + p.nome, valor, categoria: 'Venda', pago: 'Pago', pecaId: p.id });
@@ -659,9 +668,15 @@ rota('caderno', async app => {
 
 // ---------- AJUSTES ----------
 rota('ajustes', async app => {
+  const sc = cloud.ativo && cloud.ehAdmin() ? await cloud.siteConfig() : {};
   const cf = await config();
   const campos = [['valorHora', 'Valor da sua hora (R$)'], ['margem', 'Margem padrão (%)'], ['argilaKg', 'Argila padrão (R$/kg)'], ['tarifaKwh', 'Tarifa de energia (R$/kWh)'], ['potenciaKw', 'Potência do forno (kW)'], ['usoPct', 'Uso médio da potência durante a queima (%)'], ['tempoBiscoito', 'Duração da queima de biscoito (horas)'], ['tempoEsmalte', 'Duração da queima de esmalte (horas)'], ['areaPlaca', 'Área útil das placas (cm²)'], ['custosFixosMes', 'Custos fixos do ateliê por mês (R$): aluguel, internet, ferramentas'], ['pecasMes', 'Peças feitas por mês (média)'], ['perdaPct', 'Perdas: % de peças que quebram ou saem com defeito'], ['embalagem', 'Embalagem por peça (R$)'], ['taxaPct', 'Taxa de venda padrão (%)']];
   app.innerHTML = `<h1>Ajustes</h1><form id="aj" class="cartao">${campos.map(([k, l]) => `<div class="campo"><label>${l}</label><input name="${k}" inputmode="decimal" value="${String(+cf[k] || 0).replace('.', ',')}"></div>${k === 'tempoEsmalte' ? '<div class="regra" id="custoq" style="margin:-2px 0 14px"></div>' : ''}`).join('')}<button class="btn arg">Salvar ajustes</button></form>
+    ${cloud.ativo && cloud.ehAdmin() ? `<div class="secao">Loja do site</div><form class="cartao" id="fsite"><p class="mudo" style="margin-top:0">Aparece para os clientes na loja. Para pôr uma peça à venda, abra a peça pronta e toque em "Mostrar na loja do site".</p>
+      <div class="duas"><div class="campo"><label>WhatsApp (com DDD)</label><input name="whatsapp" inputmode="tel" value="${esc(sc.whatsapp || '')}" placeholder="padrão: o WhatsApp da Talita"></div><div class="campo"><label>Instagram</label><input name="instagram" value="${esc(sc.instagram || '')}" placeholder="@talieceramica"></div></div>
+      <div class="campo"><label>Frase de apresentação</label><textarea name="frase" placeholder="Peças autorais em cerâmica de alta temperatura, feitas à mão.">${esc(sc.frase || '')}</textarea></div>
+      <div class="campo"><label>Como funciona a entrega</label><textarea name="entrega" placeholder="ex.: Retirada no ateliê ou envio por Correios. Combinamos pelo WhatsApp.">${esc(sc.entrega || '')}</textarea></div>
+      <div class="btns"><button class="btn arg">Salvar dados da loja</button><a class="btn sec" href="loja/" target="_blank">Ver a loja</a></div></form>` : ''}
     <div class="secao">Backup</div><div class="cartao"><p class="mudo" style="margin-top:0">${cloud.ativo ? 'Seus dados já ficam na sua conta. Mesmo assim, um backup de vez em quando não faz mal.' : 'Os dados ficam só neste aparelho. Baixe um backup e guarde no Drive ou mande para você mesma.'}</p>
     <div class="btns"><button class="btn" id="exp">Baixar backup</button><label class="btn sec" style="margin:0">Restaurar backup<input type="file" accept=".json,application/json" id="imp" hidden></label></div></div>
     <div class="secao">Catálogo de esmaltes</div><div class="cartao"><p class="mudo" style="margin-top:0">Carrega (ou atualiza) os 26 esmaltes do catálogo, com a foto real de cada um. Não apaga custo, estoque nem anotações.</p>
@@ -675,6 +690,9 @@ rota('ajustes', async app => {
   $('#exp').onclick = async () => { const o = await db.exportar(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o)], { type: 'application/json' })); a.download = `talie-backup-${hoje()}.json`; a.click(); };
   $('#imp').onchange = async e => { try { const o = JSON.parse(await e.target.files[0].text()); if (!confirm('Substituir os dados atuais pelo backup?')) return; await db.importar(o); toast('Backup restaurado'); } catch (err) { toast(err.message); } };
   $('#cat2').onclick = async () => { const nv = await carregarCatalogo(); toast(`Catálogo carregado (${nv} novos)`); };
+  const fs = $('#fsite'); if (fs) {
+    fs.onsubmit = async e => { e.preventDefault(); const o = {}; for (const k of ['whatsapp', 'instagram', 'frase', 'entrega']) o[k] = fs[k].value.trim(); try { await cloud.siteConfig(o); toast('Dados da loja salvos'); } catch (err) { toast('Não salvou: ' + err.message); } };
+  }
   $('#exemplo').onclick = async () => { await exemplos(); toast('Exemplos carregados'); location.hash = '#/'; };
 });
 
@@ -762,6 +780,7 @@ async function posLogin() {
   }
   await migracoes();
   render();
+  sincronizarLoja();
 }
 async function migracoes() {
   // corrige área da placa salva como "1,6" por causa do separador de milhar (versões até 21/12)
@@ -783,6 +802,30 @@ rota('aprovar', async app => {
   $$('[data-nao]', app).forEach(b => b.onclick = async () => { if (confirm('Recusar este cadastro?')) { await cloud.recusar(b.dataset.nao); render(); } });
   $$('[data-tirar]', app).forEach(b => b.onclick = async () => { if (confirm('Tirar o acesso desta pessoa?')) { await cloud.aprovar(b.dataset.tirar, false); render(); } });
 });
+
+// ---------- loja do site ----------
+// a vitrine pública recebe só: nome, preço, foto reduzida, categoria, medidas, descrição e esmalte
+function fotoLoja(dataUrl, max = 700) {
+  return new Promise(res => {
+    if (!dataUrl) return res('');
+    const img = new Image(); img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.8)); };
+    img.onerror = () => res(''); img.src = dataUrl;
+  });
+}
+const vaiParaLoja = p => p && p.naLoja === 'Sim' && ['Pronta', 'Vendida'].includes(p.etapa) && n(p.preco) > 0;
+async function itemLoja(p) {
+  const esm = p.esmalteId ? await db.pegar('esmaltes', p.esmalteId) : null;
+  return { id: p.id, nome: p.nome || 'Peça', preco: n(p.preco), foto: await fotoLoja(p.foto), categoria: p.categoria || 'Outros', medidas: p.medidas || '', descricao: p.descricaoLoja || '', esmalte: esm?.nome || '', quantidade: Math.max(1, n(p.quantidade) || 1), vendida: p.etapa === 'Vendida', prontaEm: (p.historico || []).filter(h => h.etapa === 'Pronta').at(-1)?.data || '', atualizado: new Date().toISOString() };
+}
+async function lojaPeca(p) { if (!cloud.ativo || !cloud.ehAdmin()) return; try { if (vaiParaLoja(p)) await cloud.lojaPublicar(await itemLoja(p)); else await cloud.lojaTirar(p.id); } catch (e) { console.warn('loja', e); } }
+db.aoMudar((col, obj, acao) => { if (col === 'pecas') acao === 'apagar' ? cloud.ativo && cloud.ehAdmin() && cloud.lojaTirar(obj.id) : lojaPeca(obj); });
+async function sincronizarLoja() {
+  if (!cloud.ativo || !cloud.ehAdmin()) return;
+  try { const pecas = await db.listar('pecas'); const ids = new Set(pecas.filter(vaiParaLoja).map(p => p.id));
+    for (const id of await cloud.lojaIds()) if (!ids.has(id)) await cloud.lojaTirar(id);
+    for (const p of pecas.filter(vaiParaLoja)) await cloud.lojaPublicar(await itemLoja(p));
+  } catch (e) { console.warn('loja', e); }
+}
 
 // mudança feita em outro aparelho: atualiza as telas de lista (não mexe em formulário aberto)
 let tRemoto; cloud.quandoMudarRemoto(() => { clearTimeout(tRemoto); tRemoto = setTimeout(() => {

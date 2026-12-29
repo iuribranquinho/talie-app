@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Taliê Cerâmica · peças à venda</title>
+<meta name="description" content="Peças autorais em cerâmica de alta temperatura, feitas à mão no ateliê Taliê.">
+<meta name="theme-color" content="#F4EEE5">
+<meta property="og:title" content="Taliê Cerâmica">
+<meta property="og:description" content="Peças autorais em cerâmica de alta temperatura, feitas à mão.">
+<link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="loja.css">
+</head>
+<body>
+<header class="topo">
+  <a class="marca" href="./"><span class="wm">taliê<span class="ponto">.</span></span><span class="sub">C E R Â M I C A</span></a>
+  <a class="ig" id="ig" href="https://instagram.com/talieceramica" target="_blank" rel="noopener" aria-label="Instagram"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg></a>
+</header>
+<main>
+  <section class="hero">
+    <p class="olho">Ateliê Taliê</p>
+    <h1 id="frase">Peças autorais em cerâmica de alta temperatura, feitas à mão.</h1>
+    <p class="mudo">Cada peça é única: a cor do esmalte muda um pouco de uma para outra no forno. O que está aqui está pronto para levar.</p>
+  </section>
+  <div id="aviso" class="aviso" hidden></div>
+  <nav class="chips" id="chips" aria-label="Categorias"></nav>
+  <section class="grade" id="grade" aria-live="polite"><p class="mudo">Carregando as peças…</p></section>
+  <div class="sobre">
+  <section class="texto">
+    <p class="olho">O ateliê</p>
+    <h2>Da argila ao forno, uma peça de cada vez.</h2>
+    <p class="mudo">Cada peça da Taliê passa pela modelagem, pela secagem, por uma queima de biscoito e por uma queima de esmalte em alta temperatura. É por isso que nenhuma sai igual à outra.</p>
+    <p class="mudo">As peças novas aparecem aqui assim que saem do forno. Para ver as próximas fornadas, siga o ateliê.</p>
+    <a class="segue" id="ig3" href="https://instagram.com/talieceramica" target="_blank" rel="noopener">Seguir no Instagram</a>
+  </section>
+  <section class="como">
+    <h2>Como comprar</h2>
+    <ol><li>Escolha a peça e toque em <b>Quero esta peça</b>.</li><li>A conversa abre no WhatsApp do ateliê com o nome da peça.</li><li id="entrega">Combinamos o pagamento e a entrega por lá.</li></ol>
+  </section>
+  </div>
+</main>
+<footer class="rodape">
+  <span class="wm pequeno">taliê<span class="ponto">.</span></span>
+  <span><a id="ig2" href="https://instagram.com/talieceramica" target="_blank" rel="noopener">@talieceramica</a></span>
+  <a class="discreto" href="../">Área do ateliê</a>
+</footer>
+<dialog id="ficha"><div class="ficha" id="fichaConteudo"></div></dialog>
+<script type="module" src="loja.js"></script>
+</body>
+</html>
